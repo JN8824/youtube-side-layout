@@ -149,7 +149,7 @@ html[dark] #yt-side-desc-panel ytd-watch-info-text {
 
 #secondary[data-yt-side-layout] ytd-comments {
   flex: 1 1 auto;
-  min-height: 0; /* allow flex shrink so overflow-y kicks in */
+  min-height: 160px; /* allow flex shrink so overflow-y kicks in, but never collapse to a sliver */
   overflow-y: auto;
   margin: 0;
   padding: 4px 14px 12px;
@@ -161,6 +161,23 @@ html[dark] #yt-side-desc-panel ytd-watch-info-text {
 /* Dark-theme overrides (YouTube signals dark mode with <html dark>). */
 html[dark] #secondary[data-yt-side-layout] ytd-comments {
   background: rgba(255, 255, 255, 0.07);
+}
+
+/* Up-next / playlist leftovers. On playlist and Mix watch pages YouTube
+   renders the playlist panel inside #secondary-inner, which sits between
+   the description panel and the comments; left unbounded it is ~600-1000px
+   tall and squeezes the comments panel to a sliver. Let #secondary-inner
+   size to its content and cap the playlist panel itself (it keeps its own
+   scrolling item list), and keep a floor on the comments panel so it can
+   never be collapsed to nothing. */
+#secondary[data-yt-side-layout] #secondary-inner,
+#secondary[data-yt-side-layout] .secondary-inner {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+#secondary[data-yt-side-layout] #secondary-inner ytd-playlist-panel-renderer {
+  max-height: 25vh !important;
 }
 
 html[dark] .yt-rec-title {

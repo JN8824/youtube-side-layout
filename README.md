@@ -54,7 +54,12 @@ isn't enough — `content.js` physically moves the DOM elements:
 - The comments section (`ytd-comments`) is appended into the sidebar below
   the panel, with a small "nudge" (resize + scroll event) so YouTube's lazy
   loader fetches the comments immediately. The sidebar is a fixed-height
-  flex column (content.css), so the comments scroll independently.
+  flex column (content.css), so the comments scroll independently. The
+  comments panel keeps a minimum height so it can never be squeezed away.
+- On playlist / Mix watch pages, YouTube puts the playlist panel inside
+  `#secondary-inner` between the description panel and the comments. It is
+  capped at 25% of the viewport height (its own item list keeps scrolling)
+  so the comments panel stays usable below it.
 - The related-videos renderer (`ytd-watch-next-secondary-results-renderer`)
   is moved into the left column under the player. The item list is found
   structurally (the deepest element whose direct children each hold a video
