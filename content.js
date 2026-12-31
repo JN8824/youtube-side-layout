@@ -108,10 +108,23 @@
     return best;
   }
 
-  // A direct child is a single video item when it carries a watch link and
-  // a thumbnail but is NOT a shelf/wrapper holding several of them:
-  // wrappers carry many thumbnails, single items carry one or two links.
-  // (Hiding a wrapper would blank the whole list, so this guard matters.)
+  // A direct child is a single video item when every watch link inside it
+  // points at the SAME video (a wrapper/shelf holds several distinct video
+  // ids). Counting image nodes was too brittle: current YouTube lockups
+  // include a hover-preview animation with 4+ image elements, which made a
+  // real item fail the old "<= 3 thumbs" check and stay a native horizontal
+  // lockup — it then took a full-width grid row and left half of the first
+  // card row empty.
+  function distinctVideoIds(child) {
+    const ids = new Set();
+    for (const a of child.querySelectorAll(ITEM_LINK)) {
+      const href = a.getAttribute("href") || "";
+      const m = href.match(/[?&]v=([^&#]+)/);
+      ids.add(m ? m[1] : href);
+    }
+    return ids;
+  }
+
   function isVideoItem(child) {
     if (
       child.hasAttribute("data-yt-card") ||
@@ -120,11 +133,9 @@
       return false;
     if (!child.querySelector(ITEM_LINK) || !child.querySelector(ITEM_THUMB))
       return false;
-    // Single items carry one or two thumbs (thumbnail + avatar-ish art)
-    // and a couple of links; shelves and wrappers carry dozens.
-    if (child.querySelectorAll(ITEM_THUMB).length > 3) return false;
-    if (child.querySelectorAll(ITEM_LINK).length > 4) return false;
-    return true;
+    // Safety valve: never convert a huge wrapper.
+    if (child.querySelectorAll(ITEM_LINK).length > 12) return false;
+    return distinctVideoIds(child).size === 1;
   }
 
   // Convert every un-carded item in `container` into a card. Returns how
@@ -308,6 +319,29 @@
     return el;
   }
 
+  // Does an element currently render anything a viewer can see (text, image,
+  // video)? Used to collapse empty promo shelves under the player.
+  function hasVisibleContent(el) {
+    if (el.getBoundingClientRect().height <= 0) return false;
+    for (const node of el.querySelectorAll("*")) {
+      const cs = getComputedStyle(node);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      if (
+        node.tagName === "IMG" ||
+        node.tagName === "VIDEO" ||
+        node.tagName === "CANVAS"
+      ) {
+        const r = node.getBoundingClientRect();
+        if (r.width > 4 && r.height > 4) return true;
+      }
+      if (node.children.length === 0 && (node.textContent || "").trim()) {
+        return true;
+      }
+    }
+    if (!el.children.length && (el.textContent || "").trim()) return true;
+    return false;
+  }
+
   function applyLayout() {
     if (!isWatchPage()) return;
 
@@ -346,6 +380,23 @@
     // Runs on every pass (also when the fast path below returns), so the
     // subscribe button collapses to the bell as soon as the user subscribes.
     handleSubscribe(owner);
+
+    // YouTube reserves #below for promo shelves (tickets, shopping, music).
+    // With the metadata moved out, an ad-blocked or never-loaded shelf can
+    // leave a ~150px blank band between the player and the grid. Collapse
+    // every #below child that renders nothing visible; if content appears
+    // later, drop the flag again. Kept above the fast-path return so newly
+    // added/emptied shelves are still caught on steady-state passes.
+    const below = document.querySelector("#primary-inner #below");
+    if (below) {
+      for (const block of Array.from(below.children)) {
+        if (block.querySelector("ytd-watch-metadata")) continue;
+        block.removeAttribute("data-yt-empty-block");
+        if (!hasVisibleContent(block)) {
+          block.setAttribute("data-yt-empty-block", "");
+        }
+      }
+    }
 
     let panel = document.getElementById(PANEL_ID);
     if (!panel) {
@@ -421,17 +472,21 @@
       }
     }
 
-    // 4) Once every bit of YouTube's under-video block (title, description,
-    //    channel row, actions, stats) lives in the panel, hide the now-empty
-    //    ytd-watch-metadata wrapper. Left visible it can reserve a black
-    //    gap between the player and the grid after a reload.
+    // 4) Once YouTube's under-video block (title, description, channel row,
+    //    actions, stats) lives in the panel, hide the now-empty
+    //    ytd-watch-metadata wrapper. Left visible it reserves a black gap
+    //    (200px+) between the player and the grid after a reload.
     const wm = document.querySelector("#primary-inner ytd-watch-metadata");
-    // The stats bar is optional here: some YouTube variants put it outside
-    // ytd-watch-metadata (findMetadataBar returns null) and requiring it
-    // left the emptied wrapper visible as a black band between player and
-    // grid. As soon as title/channel/actions/description all live in the
-    // panel, the wrapper holds nothing else worth keeping visible.
-    if (wm && [title, desc, owner, actions].every((el) => el && panel.contains(el))) {
+    // The stats bar and the action row are optional here: some YouTube
+    // variants put them elsewhere (findMetadataBar/findActions return null)
+    // and requiring them left the emptied wrapper visible as a black band
+    // between player and grid. Once title/channel/description all live in
+    // the panel, the wrapper holds nothing else worth keeping visible.
+    if (
+      wm &&
+      [title, desc, owner].every((el) => el && panel.contains(el)) &&
+      (!actions || panel.contains(actions))
+    ) {
       wm.setAttribute("data-yt-emptied", "");
     }
   }

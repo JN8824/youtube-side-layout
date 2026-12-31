@@ -68,12 +68,24 @@ isn't enough — `content.js` physically moves the DOM elements:
   moved thumbnail node and the title (the node is moved, not cloned:
   clones never get a `src` from YouTube's lazy image loader) — inside a
   `data-yt-grid` container; the original renderers are hidden and the
-  "All / Related / For you" chip bar is hidden too.
+  "All / Related / For you" chip bar is hidden too. An item counts as a
+  single video when all its watch links point at the same video id (not by
+  counting thumbnails — hover-preview lockups carry 4+ image nodes).
+  The grid uses `grid-auto-flow: dense` so a full-width row (a Shorts
+  shelf, "Show more") can never leave a hole in the row above it.
+- A Shorts shelf embedded in the recommendations keeps YouTube's own
+  carousel but is stretched to the full grid width from the left edge,
+  matching the home-page Shorts row.
+- Promo shelf blocks under the player (`#below` children: tickets,
+  shopping, music) that render nothing — e.g. an ad-blocked shelf — are
+  flagged and collapsed, so they don't leave a blank band between the
+  player and the recommended grid.
 - The subscribe button collapses to just the notification bell once the
   channel is subscribed (`handleSubscribe` in `content.js`).
-- The player is capped at 58% of the viewport height (content.css) so tall
-  uploads don't push the recommended-videos grid below the fold; the video
-  letterboxes inside the capped box.
+- The player is left at YouTube's own sizing: the video fills the full
+  column width at 16:9. (No height cap — an earlier 58vh cap left the
+  player letterboxed with dead space at both sides on wide maximised
+  windows.)
 - If an in-page navigation stalls and the watch page renders only the
   player + header (no panel ever built), the extension reloads the page
   once per video after 7 seconds — a full load always renders correctly.
