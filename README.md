@@ -39,7 +39,13 @@ Shorts-style hybrid layout:
 ## How it works
 
 YouTube is a single-page app that re-renders constantly, so a pure CSS change
-isn't enough — `content.js` physically moves the DOM elements:
+isn't enough — `content.js` physically moves the DOM elements. Every lookup
+in `content.js` is scoped to the visible `ytd-watch-flexy` (`getWatchRoot()`):
+when you arrive from the homepage, YouTube keeps the home/browse page hidden
+in the DOM and it has its own `#primary` / `#secondary` elements — a
+document-wide `querySelector("#secondary")` matched that hidden page and
+moved the panel/comments/recommendations into an invisible tree, leaving the
+watch page with just the player.
 
 - A Shorts-style description panel (`#yt-side-desc-panel`) is built at the
   top of the right sidebar (`#secondary`): title (`h1`), channel row

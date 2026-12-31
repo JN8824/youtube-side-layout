@@ -42,24 +42,43 @@
     location.pathname === "/watch" &&
     new URLSearchParams(location.search).has("v");
 
-  const findDescription = () =>
-    document.querySelector("#description-inline-expander") ||
-    document.querySelector("ytd-watch-metadata #description") ||
-    document.querySelector("ytd-watch-metadata ytd-text-inline-expander");
+  // The ACTIVE watch page. YouTube's SPA keeps the previous page (home /
+  // search = ytd-browse) in the DOM, hidden — and the home grid ALSO has
+  // elements with #primary / #secondary ids. Document-wide lookups such as
+  // querySelector("#secondary") therefore matched the hidden browse page
+  // when arriving from the homepage: the panel, comments and related list
+  // were moved into that invisible tree and the visible watch page rendered
+  // as just the player + header. Scope every lookup to the visible
+  // ytd-watch-flexy instead.
+  function getWatchRoot() {
+    const flexies = [...document.querySelectorAll("ytd-watch-flexy")];
+    for (const f of flexies) {
+      if (f.hasAttribute("hidden")) continue;
+      if (getComputedStyle(f).display === "none") continue;
+      const r = f.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return f;
+    }
+    return flexies.find((f) => !f.hasAttribute("hidden")) || flexies[0] || null;
+  }
+
+  const findDescription = (root) =>
+    root.querySelector("#description-inline-expander") ||
+    root.querySelector("ytd-watch-metadata #description") ||
+    root.querySelector("ytd-watch-metadata ytd-text-inline-expander");
 
   // The video title, the channel row (name + subs + subscribe button) and
   // the action row (like/share/...) all move into the description panel,
   // Shorts-style, so nothing is left under the video but the player and
   // the recommended-videos grid.
-  const findTitle = () =>
-    document.querySelector("ytd-watch-metadata h1") ||
-    document.querySelector(`#${PANEL_ID} h1`);
-  const findOwner = () =>
-    document.querySelector("ytd-watch-metadata #owner") ||
-    document.querySelector(`#${PANEL_ID} #owner`);
-  const findActions = () =>
-    document.querySelector("ytd-watch-metadata #actions") ||
-    document.querySelector(`#${PANEL_ID} #actions`);
+  const findTitle = (root) =>
+    root.querySelector("ytd-watch-metadata h1") ||
+    root.querySelector(`#${PANEL_ID} h1`);
+  const findOwner = (root) =>
+    root.querySelector("ytd-watch-metadata #owner") ||
+    root.querySelector(`#${PANEL_ID} #owner`);
+  const findActions = (root) =>
+    root.querySelector("ytd-watch-metadata #actions") ||
+    root.querySelector(`#${PANEL_ID} #actions`);
 
   // --- Recommended-videos cards ------------------------------------------
   // YouTube has cycled through several item renderers over time and each
@@ -198,22 +217,21 @@
   // The related-videos section. Known tags first; if YouTube has renamed
   // them, fall back to the top-level block of #secondary that holds the
   // video items. Also recognises a section we already moved ourselves.
-  function findRelated() {
-    const moved = document.querySelector("#primary > [" + MOVED_FLAG + "]");
+  function findRelated(root) {
+    const moved = root.querySelector("#primary > [" + MOVED_FLAG + "]");
     if (moved) return moved;
     let r =
-      document.querySelector("ytd-watch-next-secondary-results-renderer") ||
-      document.querySelector("#related");
+      root.querySelector("ytd-watch-next-secondary-results-renderer") ||
+      root.querySelector("#related");
     if (r) return r;
-    const items = [...document.querySelectorAll(
+    const items = [...root.querySelectorAll(
       "ytd-compact-video-renderer, ytd-lockup-video-renderer, " +
         "ytd-video-renderer, yt-lockup-view-model"
     )].filter((el) => !el.closest("#primary"));
     if (items.length < 2) return null;
-    const secondary = document.querySelector("#secondary");
+    const secondary = root.querySelector("#secondary");
     if (secondary) return topLevelContaining(secondary, items[0]);
-    const flexy = document.querySelector("ytd-watch-flexy");
-    return flexy ? topLevelContaining(flexy, items[0]) : null;
+    return topLevelContaining(root, items[0]);
   }
 
   // When the channel is already subscribed, YouTube swaps the subscribe
@@ -272,7 +290,7 @@
   // (under the video title, or already moved into the description panel by
   // a previous run); fall back to a text scan so the bar is still found if
   // YouTube renames its markup.
-  const findMetadataBar = () => {
+  const findMetadataBar = (root) => {
     const known =
       // Current YouTube (2025+): the views/date/hashtags line is a
       // ytd-watch-info-text inside #description-inner (animated rolling
@@ -280,20 +298,20 @@
       // to the description expander, so moving only the expander left it
       // behind inside the emptied (hidden) ytd-watch-metadata wrapper —
       // the bar vanished from the page.
-      document.querySelector("ytd-watch-metadata ytd-watch-info-text") ||
-      document.querySelector(`#${PANEL_ID} ytd-watch-info-text`) ||
-      document.querySelector("ytd-watch-metadata #metadata") ||
-      document.querySelector("ytd-watch-metadata .yt-content-metadata-view-model") ||
-      document.querySelector(`#${PANEL_ID} #metadata`) ||
-      document.querySelector(`#${PANEL_ID} .yt-content-metadata-view-model`);
+      root.querySelector("ytd-watch-metadata ytd-watch-info-text") ||
+      root.querySelector(`#${PANEL_ID} ytd-watch-info-text`) ||
+      root.querySelector("ytd-watch-metadata #metadata") ||
+      root.querySelector("ytd-watch-metadata .yt-content-metadata-view-model") ||
+      root.querySelector(`#${PANEL_ID} #metadata`) ||
+      root.querySelector(`#${PANEL_ID} .yt-content-metadata-view-model`);
     if (known) return known;
 
-    const root = document.querySelector("ytd-watch-metadata");
-    if (!root) return null;
+    const wm = root.querySelector("ytd-watch-metadata");
+    if (!wm) return null;
     const viewsRe = /[\d.,]+\s*[KMB]?\s+views/i;
     let best = null;
     let bestLen = 0;
-    for (const el of root.querySelectorAll("div, span")) {
+    for (const el of wm.querySelectorAll("div, span")) {
       const text = (el.textContent || "").trim();
       if (!viewsRe.test(text)) continue;
       if (text.length > 160 || text.length <= bestLen) continue;
@@ -344,13 +362,15 @@
 
   function applyLayout() {
     if (!isWatchPage()) return;
+    const root = getWatchRoot();
+    if (!root) return;
 
     // --- Recommended videos: left-column grid + chip bar, re-applied on
     // every pass (even when the sidebar is already arranged) because
     // YouTube re-renders this area independently of the sidebar.
-    const related = findRelated();
+    const related = findRelated(root);
     if (related) {
-      const leftColumn = document.querySelector("#primary");
+      const leftColumn = root.querySelector("#primary");
       if (leftColumn && !leftColumn.contains(related)) {
         leftColumn.appendChild(related);
         related.setAttribute(MOVED_FLAG, "");
@@ -362,20 +382,20 @@
     }
 
     const comments =
-      document.querySelector("ytd-comments#comments") ||
-      document.querySelector("ytd-comments");
+      root.querySelector("ytd-comments#comments") ||
+      root.querySelector("ytd-comments");
 
     const secondary =
-      document.querySelector("#secondary") ||
-      document.querySelector("ytd-watch-next-secondary-results-renderer")
+      root.querySelector("#secondary") ||
+      root.querySelector("ytd-watch-next-secondary-results-renderer")
         ?.parentElement;
     if (!secondary) return;
 
-    const desc = findDescription();
-    const meta = findMetadataBar();
-    const title = findTitle();
-    const owner = findOwner();
-    const actions = findActions();
+    const desc = findDescription(root);
+    const meta = findMetadataBar(root);
+    const title = findTitle(root);
+    const owner = findOwner(root);
+    const actions = findActions(root);
 
     // Runs on every pass (also when the fast path below returns), so the
     // subscribe button collapses to the bell as soon as the user subscribes.
@@ -387,7 +407,8 @@
     // every #below child that renders nothing visible; if content appears
     // later, drop the flag again. Kept above the fast-path return so newly
     // added/emptied shelves are still caught on steady-state passes.
-    const below = document.querySelector("#primary-inner #below");
+    const below =
+      root.querySelector("#primary-inner #below") || root.querySelector("#below");
     if (below) {
       for (const block of Array.from(below.children)) {
         if (block.querySelector("ytd-watch-metadata")) continue;
@@ -398,8 +419,13 @@
       }
     }
 
-    let panel = document.getElementById(PANEL_ID);
+    let panel = root.querySelector("#" + PANEL_ID);
     if (!panel) {
+      // Drop any stale panel left in a hidden page tree by a previous pass
+      // (e.g. before this scoped lookup existed) so its id stays unique.
+      for (const stray of document.querySelectorAll("#" + PANEL_ID)) {
+        if (!root.contains(stray)) stray.remove();
+      }
       panel = document.createElement("div");
       panel.id = PANEL_ID;
     }
@@ -476,7 +502,9 @@
     //    actions, stats) lives in the panel, hide the now-empty
     //    ytd-watch-metadata wrapper. Left visible it reserves a black gap
     //    (200px+) between the player and the grid after a reload.
-    const wm = document.querySelector("#primary-inner ytd-watch-metadata");
+    const wm =
+      root.querySelector("#primary-inner ytd-watch-metadata") ||
+      root.querySelector("ytd-watch-metadata");
     // The stats bar and the action row are optional here: some YouTube
     // variants put them elsewhere (findMetadataBar/findActions return null)
     // and requiring them left the emptied wrapper visible as a black band
@@ -534,11 +562,13 @@
         // On any healthy watch page the first applyLayout pass creates the
         // panel within a few seconds. A watch page with a player but no
         // panel after 7s is the stalled state (nothing ever rendered).
-        if (document.getElementById(PANEL_ID)) return;
+        const root = getWatchRoot();
+        if (root && root.querySelector("#" + PANEL_ID)) return;
         if (
-          !document.querySelector("ytd-watch-metadata") &&
-          !document.querySelector("#movie_player") &&
-          !document.querySelector("#player")
+          !root ||
+          (!root.querySelector("ytd-watch-metadata") &&
+            !root.querySelector("#movie_player") &&
+            !root.querySelector("#player"))
         )
           return; // not really on a watch page yet; leave alone
         const vid = new URLSearchParams(location.search).get("v");
