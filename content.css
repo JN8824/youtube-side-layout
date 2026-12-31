@@ -8,6 +8,81 @@
  */
 
 /* =====================================================================
+   Loading state & pre-arrangement hiding (reduce load-time jank)
+   ===================================================================== */
+
+/* While the next video is loading (URL changed, DOM still the previous
+   video), the panel shows a spinner instead of stale metadata. Existing
+   panel children stay in the DOM (YouTube updates them in place) but are
+   hidden, and a spinner is drawn by the ::after pseudo-element. */
+#yt-side-desc-panel[data-yt-loading-panel] {
+  position: relative;
+  min-height: 88px;
+}
+#yt-side-desc-panel[data-yt-loading-panel] > * {
+  visibility: hidden;
+}
+#yt-side-desc-panel[data-yt-loading-panel]::after {
+  content: "";
+  position: absolute;
+  top: 30px;
+  left: 50%;
+  width: 30px;
+  height: 30px;
+  margin-left: -15px;
+  border-radius: 50%;
+  border: 3px solid rgba(128, 128, 128, 0.35);
+  border-top-color: currentColor;
+  animation: yt-side-spin 0.85s linear infinite;
+}
+#yt-side-desc-panel .yt-panel-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px 0;
+}
+#yt-side-desc-panel .yt-panel-spinner {
+  display: block;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid rgba(128, 128, 128, 0.35);
+  border-top-color: currentColor;
+  animation: yt-side-spin 0.85s linear infinite;
+}
+@keyframes yt-side-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Hide pieces of the watch page in their un-arranged locations so the page
+   doesn't visibly jump while content.js moves them into place: the
+   under-video metadata block is always moved into the sidebar panel, the
+   comments move into the sidebar, and the related list moves under the
+   player. */
+ytd-watch-flexy ytd-watch-metadata {
+  display: none !important;
+}
+ytd-watch-flexy ytd-comments {
+  visibility: hidden;
+}
+ytd-watch-flexy #secondary > ytd-comments {
+  visibility: visible;
+}
+ytd-watch-flexy ytd-watch-next-secondary-results-renderer {
+  visibility: hidden;
+}
+ytd-watch-flexy ytd-watch-next-secondary-results-renderer[data-yt-moved] {
+  visibility: visible;
+}
+/* While the next video's metadata is still loading, hide the previous
+   video's moved recommendations too. */
+ytd-watch-flexy[data-yt-loading] #primary > [data-yt-moved] {
+  visibility: hidden;
+}
+
+/* =====================================================================
    Right sidebar — fixed-height, two stacked panels
    ===================================================================== */
 
@@ -303,6 +378,22 @@ ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-feed-filter-chip-ba
 }
 [data-yt-grid] > ytd-reel-shelf-renderer #header h2 {
   margin: 0;
+}
+
+/* Hover preview for Shorts shelf cards: sprite-animated frames from the
+   Short's storyboard overlay the thumbnail while the card is hovered
+   (content.js drives the animation). */
+[data-yt-grid] > ytd-reel-shelf-renderer .shortsLockupViewModelHostThumbnailParentContainer {
+  position: relative;
+}
+[data-yt-grid] > ytd-reel-shelf-renderer div.yt-shorts-preview {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: 4;
+  background-color: #000;
+  background-repeat: no-repeat;
 }
 
 /* Native recommendation lockup restyled as the homepage vertical card:

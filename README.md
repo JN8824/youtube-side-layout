@@ -106,9 +106,27 @@ watch page with just the player.
   player + header (no panel ever built), the extension reloads the page
   once per video after 7 seconds — a full load always renders correctly.
 
-The arrangement is re-applied on `yt-navigate-finish` events, on DOM mutations
-(debounced), and every 2 seconds as a safety net, so it survives in-page
-navigation to other videos.
+- The arrangement is re-applied on `yt-navigate-finish` events, on DOM mutations
+  (debounced), and every 2 seconds as a safety net, so it survives in-page
+  navigation to other videos.
+- Loading transitions: on `yt-navigate-start` the panel switches to a loading
+  spinner, and the panel is only filled once `ytd-watch-flexy`'s `video-id`
+  matches the URL (YouTube keeps the previous video's metadata in the DOM
+  for a moment during SPA navigation — without this the previous video's
+  description showed while loading). The old title/description nodes are
+  hidden, not removed: YouTube updates them in place, and deleting them
+  broke the metadata entirely after watch→watch navigation.
+- Before the layout pass runs, CSS pre-hides pieces in their original
+  locations (`ytd-watch-metadata`, comments, the related renderer) so the
+  page doesn't visibly jump while the DOM is rearranged.
+- Comments: YouTube sometimes creates an empty `ytd-comments#comments` shell
+  while the real comments render into a second `ytd-comments` inside the
+  engagement-panel tree; the extension picks whichever node actually has
+  comment content and drops empty shells from the sidebar.
+- Shorts cards in the embedded shelf get a hover preview: YouTube offers no
+  preview asset for Shorts, so the extension fetches the Short's storyboard
+  spec (cached per id) and animates its sprite frames over the thumbnail
+  while hovered.
 
 `content.css` handles the cosmetic bits: the two rounded sidebar panels, the
 scrollable comments area (header and add-a-comment box kept flat on the

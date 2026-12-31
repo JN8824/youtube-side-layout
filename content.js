@@ -283,6 +283,130 @@
     }
   }
 
+  // --- Shorts hover preview ------------------------------------------------
+  // YouTube's homepage Shorts row shows an animated preview when a Short card
+  // is hovered; the reel shelf widget used inside the watch recommendations
+  // doesn't. YouTube offers no hover-preview asset for Shorts (no signed
+  // an_webp; embeds error 153), so build the preview from the video's own
+  // storyboard sprites: fetch the Short's watch page HTML (same-origin,
+  // cached per id), parse the storyboard spec, and cycle the sprite frames
+  // inside the thumbnail on hover. Removed on mouseleave.
+  function parseStoryboards(html) {
+    const found = html.match(/https:\/\/i\.ytimg\.com\/sb\/[^"\\]+/);
+    if (!found) return null;
+    const parts = found[0].split("|");
+    if (parts.length < 2) return null;
+    const base = parts[0];
+    const levels = parts.slice(1);
+    const idx = levels.length - 1;
+    const lv = levels[idx].split("#");
+    const cols = +lv[3];
+    const rows = +lv[4];
+    const count = +lv[2];
+    const interval = +lv[5];
+    if (!cols || !rows || !count) return null;
+    const nameT = lv[6] || "default";
+    const rsF = lv.find((x) => x.startsWith("rs$")) || "";
+    const rs = rsF ? rsF.slice(3) : "";
+    // Storyboard levels are 0-based: levels[0] -> storyboard3_L0/...
+    const L = idx;
+    const perSheet = cols * rows;
+    const sheets = Math.ceil(count / perSheet);
+    const urls = [];
+    for (let s = 0; s < sheets; s++) {
+      urls.push(
+        base.replace("$L", String(L)).replace("$N", nameT.replace("$M", String(s))) +
+          (rs ? "&rs=" + rs : "")
+      );
+    }
+    for (const u of urls) {
+      try {
+        new Image().src = u; // warm the cache
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    return { cols, rows, count, interval, urls };
+  }
+
+  const storyboardCache = new Map();
+  function getStoryboard(id) {
+    if (!storyboardCache.has(id)) {
+      const p = fetch("https://www.youtube.com/watch?v=" + id, {
+        credentials: "include",
+      })
+        .then((r) => r.text())
+        .then(parseStoryboards)
+        .catch(() => null);
+      storyboardCache.set(id, p);
+    }
+    return storyboardCache.get(id);
+  }
+
+  function stopShortsPreview(host) {
+    const old = host.querySelector(".yt-shorts-preview");
+    if (!old) return;
+    if (old.__timer) clearInterval(old.__timer);
+    old.remove();
+  }
+
+  function startShortsPreview(host, sb) {
+    stopShortsPreview(host);
+    const el = document.createElement("div");
+    el.className = "yt-shorts-preview";
+    el.style.backgroundSize = sb.cols * 100 + "% " + sb.rows * 100 + "%";
+    host.appendChild(el);
+    const perSheet = sb.cols * sb.rows;
+    let frame = 0;
+    const show = () => {
+      const sheet = Math.min(Math.floor(frame / perSheet), sb.urls.length - 1);
+      const cell = frame % perSheet;
+      const col = cell % sb.cols;
+      const row = Math.floor(cell / sb.cols);
+      el.style.backgroundImage = "url(" + sb.urls[sheet] + ")";
+      el.style.backgroundPosition =
+        (sb.cols > 1 ? (col / (sb.cols - 1)) * 100 : 0) +
+        "% " +
+        (sb.rows > 1 ? (row / (sb.rows - 1)) * 100 : 0) +
+        "%";
+    };
+    show();
+    const step = Math.max(260, Math.min(600, Math.round((sb.interval || 800) / 2)));
+    el.__timer = setInterval(() => {
+      frame = (frame + 1) % sb.count;
+      show();
+    }, step);
+  }
+
+  function attachShortsPreview(related) {
+    const links = related.querySelectorAll(
+      "[data-yt-grid] > ytd-reel-shelf-renderer ytm-shorts-lockup-view-model-v2 a[href*='/shorts/'], " +
+        "[data-yt-grid] > ytd-reel-shelf-renderer ytm-shorts-lockup-view-model a[href*='/shorts/']"
+    );
+    for (const a of links) {
+      if (a.hasAttribute("data-yt-preview-bound")) continue;
+      const m = (a.getAttribute("href") || "").match(/\/shorts\/([A-Za-z0-9_-]{6,})/);
+      if (!m) continue;
+      a.setAttribute("data-yt-preview-bound", "");
+      const id = m[1];
+      const host =
+        a.querySelector(".shortsLockupViewModelHostThumbnailParentContainer") ||
+        a;
+      let token = 0;
+      a.addEventListener("mouseenter", () => {
+        const my = ++token;
+        getStoryboard(id).then((sb) => {
+          if (!sb || token !== my || !a.matches(":hover")) return;
+          startShortsPreview(host, sb);
+        });
+      });
+      a.addEventListener("mouseleave", () => {
+        token++;
+        stopShortsPreview(host);
+      });
+    }
+  }
+
   // --- Infinite scroll -----------------------------------------------------
   // YouTube's own continuation item drives loading as you scroll the page;
   // the extension only nudges it when the page is at the bottom and a
@@ -468,10 +592,118 @@
     return false;
   }
 
+  // --- Stale-render detection & loading placeholder ----------------------
+  // During SPA navigation YouTube updates the URL before the watch DOM:
+  // ytd-watch-flexy keeps the previous video's video-id attribute, title and
+  // description for a while. Building the panel from that showed the
+  // previous video's description while loading. Gate on the flexy's
+  // video-id and show a loading animation until the DOM matches the URL.
+  let currentVideoId = null;
+
+  const getUrlVideoId = () =>
+    new URLSearchParams(location.search).get("v") || "";
+
+  function clearPanel(panel) {
+    for (const ch of [...panel.children]) ch.remove();
+  }
+
+  // Show the loading animation in the panel WITHOUT removing the existing
+  // title/description nodes: YouTube's SPA navigation updates those nodes
+  // in place (they're polymer-bound). Deleting them permanently broke the
+  // metadata after a watch→watch navigation. Instead hide them via CSS
+  // (panel[data-yt-loading-panel]) and show a spinner.
+  function setPanelLoading(panel) {
+    panel.setAttribute("data-yt-loading-panel", "");
+    if (!panel.querySelector(".yt-panel-loading") && !panel.children.length) {
+      const box = document.createElement("div");
+      box.className = "yt-panel-loading";
+      const spin = document.createElement("span");
+      spin.className = "yt-panel-spinner";
+      box.appendChild(spin);
+      panel.appendChild(box);
+    }
+  }
+
+  function hasCommentContent(el) {
+    return !!el.querySelector(
+      "ytd-comments-header-renderer, ytd-comment-thread-renderer, #sections"
+    );
+  }
+
+  // YouTube sometimes renders an EMPTY ytd-comments#comments shell while the
+  // real comments (header + threads) live in a second ytd-comments inside
+  // the engagement-panel tree under #secondary-inner. Moving the empty shell
+  // into the sidebar left the comments panel blank after arriving from the
+  // homepage. Pick whichever element actually carries the comments, and
+  // keep using the one already moved into the sidebar if it has content.
+  function pickComments(root, secondary) {
+    const all = [...root.querySelectorAll("ytd-comments")];
+    if (!all.length) return null;
+    const moved = all.filter((c) => c.parentElement === secondary);
+    const withContent = all.filter(hasCommentContent);
+    return (
+      moved.find(hasCommentContent) ||
+      withContent[0] ||
+      moved.find((c) => c.id === "comments") ||
+      moved[0] ||
+      all.find((c) => c.id === "comments") ||
+      all[0]
+    );
+  }
+
   function applyLayout() {
     if (!isWatchPage()) return;
     const root = getWatchRoot();
     if (!root) return;
+
+    const secondary =
+      root.querySelector("#secondary") ||
+      root.querySelector("ytd-watch-next-secondary-results-renderer")
+        ?.parentElement;
+    if (!secondary) return;
+
+    // Panel shell created/moved first so it can show a loading placeholder.
+    let panel = root.querySelector("#" + PANEL_ID);
+    if (!panel) {
+      // Drop any stale panel left in a hidden page tree by a previous pass
+      // so the id stays unique.
+      for (const stray of document.querySelectorAll("#" + PANEL_ID)) {
+        if (!root.contains(stray)) stray.remove();
+      }
+      panel = document.createElement("div");
+      panel.id = PANEL_ID;
+    }
+    if (!secondary.contains(panel)) secondary.prepend(panel);
+    secondary.setAttribute(SIDEBAR_FLAG, "");
+
+    // Staleness gate: URL video id vs the id in the rendered DOM.
+    const urlVid = getUrlVideoId();
+    const domVid = root.getAttribute("video-id") || "";
+    if (urlVid !== currentVideoId) {
+      currentVideoId = urlVid;
+      setPanelLoading(panel);
+    }
+    const domReady = !domVid || domVid === urlVid;
+
+    const desc = findDescription(root);
+    const meta = findMetadataBar(root);
+    const title = findTitle(root);
+    const owner = findOwner(root);
+    const actions = findActions(root);
+
+    if (!domReady || !title || !desc || !owner) {
+      // Still loading the new video's metadata: show a loading animation
+      // in the sidebar instead of stale/partial content and leave the rest
+      // of the page alone for now.
+      root.setAttribute("data-yt-loading", "");
+      setPanelLoading(panel);
+      return;
+    }
+    root.removeAttribute("data-yt-loading");
+    panel.removeAttribute("data-yt-loading-panel");
+    for (const ld of [...panel.querySelectorAll(":scope > .yt-panel-loading")]) {
+      ld.remove();
+    }
 
     // --- Recommended videos: left-column grid + chip bar, re-applied on
     // every pass (even when the sidebar is already arranged) because
@@ -488,25 +720,12 @@
       buildCards(related);
       hideChipBar(related);
       revealShelfHeaders(related);
+      attachShortsPreview(related);
     }
     // Infinite scroll: called on every pass (scroll also triggers one).
     maybeLoadMore(related);
 
-    const comments =
-      root.querySelector("ytd-comments#comments") ||
-      root.querySelector("ytd-comments");
-
-    const secondary =
-      root.querySelector("#secondary") ||
-      root.querySelector("ytd-watch-next-secondary-results-renderer")
-        ?.parentElement;
-    if (!secondary) return;
-
-    const desc = findDescription(root);
-    const meta = findMetadataBar(root);
-    const title = findTitle(root);
-    const owner = findOwner(root);
-    const actions = findActions(root);
+    const comments = pickComments(root, secondary);
 
     // Runs on every pass (also when the fast path below returns), so the
     // subscribe button collapses to the bell as soon as the user subscribes.
@@ -528,17 +747,6 @@
           block.setAttribute("data-yt-empty-block", "");
         }
       }
-    }
-
-    let panel = root.querySelector("#" + PANEL_ID);
-    if (!panel) {
-      // Drop any stale panel left in a hidden page tree by a previous pass
-      // (e.g. before this scoped lookup existed) so its id stays unique.
-      for (const stray of document.querySelectorAll("#" + PANEL_ID)) {
-        if (!root.contains(stray)) stray.remove();
-      }
-      panel = document.createElement("div");
-      panel.id = PANEL_ID;
     }
 
     const keep = [];
@@ -596,6 +804,19 @@
     //    (Skipped until YouTube has rendered the comments section — the
     //    panel above is built regardless, so the page still loads
     //    properly when arriving from the main page.)
+    if (comments) {
+      // Remove empty ytd-comments shells that were moved into the sidebar
+      // earlier (YouTube sometimes creates the content in a second node).
+      for (const other of [...secondary.querySelectorAll("ytd-comments")]) {
+        if (
+          other !== comments &&
+          other.parentElement === secondary &&
+          !hasCommentContent(other)
+        ) {
+          other.remove();
+        }
+      }
+    }
     if (comments && !commentsInSidebar) {
       secondary.appendChild(comments);
       // Nudge YouTube's lazy loader so the comments actually fetch
@@ -643,8 +864,24 @@
       } catch (_) {
         /* a partially-rendered page must never break later passes */
       }
-    }, 250);
+    }, 80);
   }
+
+  // New navigation: immediately replace the current video's panel content
+  // with the loading animation, so the previous video's description never
+  // lingers while the next page loads.
+  window.addEventListener("yt-navigate-start", () => {
+    try {
+      if (!isWatchPage()) return;
+      const root = getWatchRoot();
+      if (!root) return;
+      const panel = root.querySelector("#" + PANEL_ID);
+      if (panel) setPanelLoading(panel);
+      root.setAttribute("data-yt-loading", "");
+    } catch (_) {
+      /* ignore */
+    }
+  });
 
   // YouTube fires this after every in-page navigation (e.g. clicking a
   // video from the main page). The new page renders in stages, so apply
