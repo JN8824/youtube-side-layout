@@ -221,9 +221,23 @@ ytd-watch-metadata #metadata-line {
 
 ytd-watch-next-secondary-results-renderer[data-yt-moved],
 #related[data-yt-moved] {
-  position: static;
+  /* relative + z-index: YouTube's ambient-mode ("cinematics") canvases are
+     scaled 1.5x/2x from inside the player and paint as transformed layers,
+     bleeding far below the player — they painted OVER the top rows of the
+     static grid, blacking/fading them out (and it shimmered with the video
+     frames). Lifting the moved container into its own stacking layer keeps
+     the grid above the ambient glow. */
+  position: relative;
+  z-index: 2;
   max-height: none;
   margin: 24px 0 16px;
+}
+
+/* Same for the promo shelf block under the player, which also sits inside
+   the ambient canvases' bleed area. */
+#primary-inner #below {
+  position: relative;
+  z-index: 2;
 }
 
 /* The "All | From X | Related | For you" filter chips are removed from
