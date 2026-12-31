@@ -81,13 +81,21 @@
     root.querySelector(`#${PANEL_ID} #actions`);
 
   // --- Recommended-videos cards ------------------------------------------
-  // YouTube has cycled through several item renderers over time and each
-  // new shape broke CSS-only restyling (items kept rendering as wide
-  // horizontal rows). So instead of guessing internals, build a simple
-  // card (thumbnail + title link) out of whatever is in the container,
-  // hide the original renderer, and let the grid CSS lay the cards out.
-  // The thumbnail NODE is cloned (visible inside the card), so YouTube's
-  // own lazy image loader keeps working on the clone.
+  // Current YouTube renders recommendation items as <yt-lockup-view-model>
+  // (the SAME component the homepage uses): it already carries the
+  // thumbnail with duration badge + hover preview, the channel avatar, the
+  // channel name, the verified badge, views + age, the ⋮ menu and the
+  // hover feedback box. In the watch sidebar it is laid out horizontally
+  // (thumbnail left, text right); on the homepage it is laid out vertically
+  // (thumbnail on top, title + channel row underneath).
+  //
+  // So instead of building custom cards (which lost all of that), swap the
+  // lockup's layout classes to the homepage "vertical" set and let
+  // content.css force the column layout. Everything else (hover previews,
+  // menus, badges) stays native and keeps working.
+  //
+  // Older/other renderer shapes fall back to the original simple card
+  // builder.
 
   const ITEM_LINK = 'a[href*="watch"]';
   const ITEM_THUMB =
@@ -107,9 +115,6 @@
     // Structural pick: the deepest element whose direct children are
     // themselves item wrappers (each holding a watch link). That is the
     // list level; shelves/wrappers above it also qualify but are shallower.
-    // (No #items/#contents shortcut: on the current YouTube that id sits
-    // on a wrapper whose direct children are shelves, so trusting it by
-    // id alone converts nothing.)
     let best = null;
     let bestDepth = -1;
     const candidates = [related, ...related.querySelectorAll("div")];
@@ -130,10 +135,7 @@
   // A direct child is a single video item when every watch link inside it
   // points at the SAME video (a wrapper/shelf holds several distinct video
   // ids). Counting image nodes was too brittle: current YouTube lockups
-  // include a hover-preview animation with 4+ image elements, which made a
-  // real item fail the old "<= 3 thumbs" check and stay a native horizontal
-  // lockup — it then took a full-width grid row and left half of the first
-  // card row empty.
+  // include a hover-preview animation with 4+ image elements.
   function distinctVideoIds(child) {
     const ids = new Set();
     for (const a of child.querySelectorAll(ITEM_LINK)) {
@@ -157,13 +159,71 @@
     return distinctVideoIds(child).size === 1;
   }
 
+  // Re-class a native lockup into the homepage vertical layout. Idempotent
+  // (runs on every pass so YouTube re-renders inside the card stay styled).
+  function restyleLockup(lock) {
+    const host = lock.querySelector(".ytLockupViewModelHost");
+    if (host) {
+      host.classList.remove(
+        "ytLockupViewModelHorizontal",
+        "ytLockupViewModelCompact",
+        "ytLockupViewModelUpdatedCompactPadding",
+        "ytLockupViewModelResponsiveTypography"
+      );
+      host.classList.add(
+        "ytLockupViewModelVertical",
+        "ytLockupViewModelRichGridLegacyMargin"
+      );
+    }
+    const meta = lock.querySelector("yt-lockup-metadata-view-model");
+    if (meta) {
+      meta.classList.remove(
+        "ytLockupMetadataViewModelHorizontal",
+        "ytLockupMetadataViewModelTitleMaxLines3",
+        "ytLockupMetadataViewModelCompact",
+        "ytLockupMetadataViewModelMoveLockupOverflowMenuToBottomRight",
+        "ytLockupMetadataViewModelResponsiveTypography"
+      );
+      meta.classList.add(
+        "ytLockupMetadataViewModelVertical",
+        "ytLockupMetadataViewModelStandard",
+        "ytLockupMetadataViewModelTypographyBump",
+        "ytLockupMetadataViewModelRichGridLegacyTypography"
+      );
+    }
+    const cm = lock.querySelector("yt-content-metadata-view-model");
+    if (cm) cm.classList.add("ytContentMetadataViewModelMediumText");
+    // The horizontal variant sets the thumbnail width inline (e.g. 62.5%);
+    // the vertical card wants it full width.
+    const ci = lock.querySelector(".ytLockupViewModelContentImage");
+    if (ci && ci.style.width) ci.style.removeProperty("width");
+  }
+
   // Convert every un-carded item in `container` into a card. Returns how
-  // many were created this pass.
+  // many items are now cards.
   function cardPass(container) {
     let made = 0;
+    let converted = 0;
     for (const child of Array.from(container.children)) {
+      // Preferred: keep the native lockup and restyle it as a vertical card.
+      if (
+        child.tagName === "YT-LOCKUP-VIEW-MODEL" &&
+        !child.hasAttribute("data-yt-card-source") &&
+        child.querySelector(ITEM_LINK) &&
+        distinctVideoIds(child).size === 1 &&
+        child.querySelectorAll(ITEM_LINK).length <= 12
+      ) {
+        if (!child.hasAttribute("data-yt-card")) converted++;
+        child.setAttribute("data-yt-card", "");
+        restyleLockup(child);
+        made++;
+        continue;
+      }
+
       if (!isVideoItem(child)) continue;
 
+      // Legacy renderer fallback: build a simple card (moved thumbnail +
+      // title) and hide the original item.
       const link = child.querySelector(ITEM_LINK);
       const thumb = child.querySelector(ITEM_THUMB);
       const titleText = (
@@ -173,17 +233,14 @@
         ""
       ).trim();
 
-      // The whole card is a link: clicking the thumbnail or the title
-      // both open the video.
       const card = document.createElement("a");
       card.className = "yt-rec-card";
       card.href = link.getAttribute("href");
       card.title = titleText;
       card.setAttribute("data-yt-card", "");
-      // Move (not clone) the thumbnail node: YouTube's lazy image loader
-      // only fills nodes that are actually part of the layout — a clone
-      // kept an empty src forever and rendered as a black box. The
-      // original item is hidden either way.
+
+      // The thumbnail NODE is moved (not cloned): YouTube's lazy image
+      // loader only fills nodes that are actually part of the layout.
       card.appendChild(thumb);
 
       const t = document.createElement("span");
@@ -193,10 +250,11 @@
 
       container.insertBefore(card, child);
       child.setAttribute("data-yt-card-source", "");
+      converted++;
       made++;
     }
     if (made) container.setAttribute("data-yt-grid", "");
-    return made;
+    return converted;
   }
 
   function buildCards(related) {
@@ -204,13 +262,63 @@
     if (!container) return;
     // If the climb landed inside a single item (its thumb+title links sit
     // side by side), walk up until a level is found that yields cards.
-    // cardPass only ever converts true items, so a wrong level is harmless.
-    let made = cardPass(container);
+    let converted = cardPass(container);
     let hops = 0;
-    while (made === 0 && container !== related && hops < 6) {
+    while (converted === 0 && container !== related && hops < 6) {
       container = container.parentElement;
-      made = cardPass(container);
+      converted = cardPass(container);
       hops++;
+    }
+  }
+
+  // --- Shorts shelf header -------------------------------------------------
+  // The Shorts shelf YouTube embeds in the recommendations ships its header
+  // ("Shorts" + the red Shorts icon) but hides it with hide-shelf-header.
+  // Drop the attribute so it shows like the homepage Shorts row.
+  function revealShelfHeaders(related) {
+    for (const shelf of related.querySelectorAll(
+      "[data-yt-grid] > ytd-reel-shelf-renderer[hide-shelf-header]"
+    )) {
+      shelf.removeAttribute("hide-shelf-header");
+    }
+  }
+
+  // --- Infinite scroll -----------------------------------------------------
+  // YouTube's own continuation item drives loading as you scroll the page;
+  // the extension only nudges it when the page is at the bottom and a
+  // visible enabled "Show more" button is waiting for a click (YouTube's
+  // auto-load sometimes leaves it in manual mode). Never click while the
+  // spinner is showing, so only one request can be in flight.
+  let loadMoreAt = 0;
+
+  function maybeLoadMore(related) {
+    if (!related) return;
+    const doc = document.documentElement;
+    const nearBottom =
+      window.innerHeight + window.scrollY >= doc.scrollHeight - 900;
+    if (!nearBottom) return;
+    const now = Date.now();
+    if (now - loadMoreAt < 1500) return;
+
+    const conts = [...related.querySelectorAll("ytd-continuation-item-renderer")];
+    let btn = null;
+    for (const c of conts) {
+      const b = c.querySelector(
+        'button[aria-label="Show more"], #button button, ytd-button-renderer button'
+      );
+      if (!b || b.disabled) continue;
+      // Only a visible button (idle state) — hidden button = spinner active.
+      const r = b.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      btn = b;
+      break;
+    }
+    if (!btn) return;
+    loadMoreAt = now;
+    try {
+      btn.click();
+    } catch (_) {
+      /* ignore */
     }
   }
 
@@ -379,7 +487,10 @@
       // which renderer shape YouTube is using right now.
       buildCards(related);
       hideChipBar(related);
+      revealShelfHeaders(related);
     }
+    // Infinite scroll: called on every pass (scroll also triggers one).
+    maybeLoadMore(related);
 
     const comments =
       root.querySelector("ytd-comments#comments") ||
@@ -588,6 +699,10 @@
     childList: true,
     subtree: true,
   });
+
+  // Scrolling is also a trigger: needed for the infinite-scroll loader
+  // (maybeLoadMore fires near the bottom of the page).
+  window.addEventListener("scroll", scheduleApply, { passive: true });
 
   // Safety net: YouTube's own scripts occasionally re-insert nodes.
   setInterval(() => {

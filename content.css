@@ -282,6 +282,71 @@ ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-feed-filter-chip-ba
   justify-self: stretch;
 }
 
+/* Shorts shelf header (content.js drops hide-shelf-header so YouTube's own
+   header shows): red Shorts icon + "Shorts" title, like the homepage row. */
+[data-yt-grid] > ytd-reel-shelf-renderer #header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 10px;
+}
+[data-yt-grid] > ytd-reel-shelf-renderer #header #image-container {
+  display: inline-flex;
+  align-items: center;
+  width: 24px;
+  height: 24px;
+}
+[data-yt-grid] > ytd-reel-shelf-renderer #header yt-icon#icon {
+  display: inline-flex !important;
+  width: 24px;
+  height: 24px;
+}
+[data-yt-grid] > ytd-reel-shelf-renderer #header h2 {
+  margin: 0;
+}
+
+/* Native recommendation lockup restyled as the homepage vertical card:
+   thumbnail on top (with duration badge, hover preview and hover feedback
+   box), then title, channel avatar + name + verified badge, views + age
+   and the ⋮ menu — all native YouTube components. content.js swaps the
+   lockup's classes to the vertical/homepage set; these rules enforce the
+   column layout regardless of the classes. */
+[data-yt-grid] > yt-lockup-view-model[data-yt-card] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+[data-yt-grid] > yt-lockup-view-model[data-yt-card] .ytLockupViewModelHost {
+  flex-direction: column !important;
+  width: 100% !important;
+  min-width: 0;
+  height: 100%;
+}
+[data-yt-grid] > yt-lockup-view-model[data-yt-card] .ytLockupViewModelContentImage {
+  width: 100% !important;
+  flex: 0 1 auto !important;
+  padding: 0 0 12px 0 !important;
+  box-sizing: border-box;
+}
+[data-yt-grid] > yt-lockup-view-model[data-yt-card] .ytLockupViewModelMetadata {
+  flex: 0 1 auto !important;
+  min-width: 0;
+}
+
+/* YouTube's continuation row ("Show more" / loading spinner) inside the
+   grid: keep it visible (YouTube's own auto-loader needs the element in the
+   viewport to fetch the next batch) but lay it out as a centred full-width
+   row so it sits neatly under the cards. */
+[data-yt-grid] > ytd-continuation-item-renderer {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 0;
+}
+
 /* The original renderer each card was built from: hidden. */
 [data-yt-card-source] {
   display: none !important;

@@ -70,18 +70,28 @@ watch page with just the player.
   is moved into the left column under the player. The item list is found
   structurally (the deepest element whose direct children each hold a video
   link), so the grid keeps working when YouTube renames or reshapes its
-  markup. Each item is turned into a simple card — an `<a>` wrapping the
-  moved thumbnail node and the title (the node is moved, not cloned:
-  clones never get a `src` from YouTube's lazy image loader) — inside a
-  `data-yt-grid` container; the original renderers are hidden and the
-  "All / Related / For you" chip bar is hidden too. An item counts as a
-  single video when all its watch links point at the same video id (not by
-  counting thumbnails — hover-preview lockups carry 4+ image nodes).
-  The grid uses `grid-auto-flow: dense` so a full-width row (a Shorts
-  shelf, "Show more") can never leave a hole in the row above it.
+  markup. The "All / Related / For you" chip bar is hidden.
+- Recommendation items are YouTube's own `<yt-lockup-view-model>` cards
+  (the same component the homepage uses), kept natively so the thumbnail
+  duration badge, "New" badges, channel avatar + name, verified badge,
+  views + age, ⋮ menu, hover feedback box and hover preview all work. The
+  extension swaps the lockup's layout classes from the sidebar
+  "horizontal" set to the homepage "vertical" set and content.css forces
+  the column layout (`yt-lockup-view-model[data-yt-card]` rules); the
+  horizontal inline thumbnail width is cleared. An item counts as a single
+  video when all its watch links point at the same video id. The grid uses
+  `grid-auto-flow: dense` so a full-width row (a Shorts shelf) can never
+  leave a hole in the row above it. (Older/other renderer shapes fall back
+  to a simple card builder.)
+- Infinite scroll: YouTube's own continuation item is kept visible and laid
+  out as a centred full-width row (needed for YouTube's auto-loader to
+  fetch the next batch); content.js only nudges a visible idle "Show more"
+  button when the page is near the bottom, never while a spinner is
+  showing.
 - A Shorts shelf embedded in the recommendations keeps YouTube's own
-  carousel but is stretched to the full grid width from the left edge,
-  matching the home-page Shorts row.
+  carousel but is stretched to the full grid width from the left edge and
+  its `hide-shelf-header` attribute is removed, so the header with the red
+  Shorts icon and "Shorts" title shows like the home-page Shorts row.
 - Promo shelf blocks under the player (`#below` children: tickets,
   shopping, music) that render nothing — e.g. an ad-blocked shelf — are
   flagged and collapsed, so they don't leave a blank band between the
