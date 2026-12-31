@@ -1,0 +1,104 @@
+# YouTube Side Layout
+
+A Firefox extension that rearranges the YouTube watch page into a
+Shorts-style hybrid layout:
+
+- **Video** stays in the main (left) column, with nothing under it except
+  the recommended-videos grid.
+- **Description panel** (top of the right sidebar), imitating the YouTube
+  Shorts description panel: video title first, then the channel row
+  (name + subscriber count + subscribe button), the action row
+  (like/dislike/share/…) and the views / date / hashtags bar — all kept
+  visible at all times — and the description text last, separated by a
+  rule. The description stays collapsed until you press YouTube's
+  "...more"; when expanded it scrolls inside its own box, so the
+  channel/actions never move. No "How this was made" section.
+- **Comments panel** (below the description): scrolls on its own inside
+  a fixed-height sidebar. The "N Comments / Sort by" header and the
+  add-a-comment box sit flat on the panel background — no extra grey
+  box around them.
+- **Watch next / recommended videos**: moved under the player in the
+  left column as a responsive thumbnail grid — the whole card (thumbnail
+  and title) is one link, so clicking either opens the video. Titles
+  underneath, no channel/views clutter, no "All / Related / For you"
+  filter chips, and YouTube keeps loading more videos as you scroll the
+  page down. Roughly 4 columns on a 1440p monitor.
+- **Subscribed state**: when the channel is already subscribed, the
+  "Subscribed" button is hidden and only the notification bell is shown.
+
+## Install (temporary, for testing)
+
+1. Open Firefox and go to `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on...**
+3. Select `manifest.json` in this folder.
+4. Open any YouTube video — the layout rearranges automatically.
+
+> Note: temporary add-ons are removed when Firefox restarts. To reinstall,
+> repeat the steps above.
+
+## How it works
+
+YouTube is a single-page app that re-renders constantly, so a pure CSS change
+isn't enough — `content.js` physically moves the DOM elements:
+
+- A Shorts-style description panel (`#yt-side-desc-panel`) is built at the
+  top of the right sidebar (`#secondary`): title (`h1`), channel row
+  (`#owner`), action row (`#actions`), views/date/hashtags bar
+  (`ytd-watch-info-text`, with the older `#metadata` as fallback) and
+  finally the description block
+  (`#description-inline-expander`) — all moved out from under the video.
+  Once everything is moved, the now-empty `ytd-watch-metadata` wrapper is
+  hidden so it can't leave a black gap between the player and the grid
+  after a reload. Stale copies from a previous video are cleaned out
+  automatically.
+- The comments section (`ytd-comments`) is appended into the sidebar below
+  the panel, with a small "nudge" (resize + scroll event) so YouTube's lazy
+  loader fetches the comments immediately. The sidebar is a fixed-height
+  flex column (content.css), so the comments scroll independently.
+- The related-videos renderer (`ytd-watch-next-secondary-results-renderer`)
+  is moved into the left column under the player. The item list is found
+  structurally (the deepest element whose direct children each hold a video
+  link), so the grid keeps working when YouTube renames or reshapes its
+  markup. Each item is turned into a simple card — an `<a>` wrapping the
+  moved thumbnail node and the title (the node is moved, not cloned:
+  clones never get a `src` from YouTube's lazy image loader) — inside a
+  `data-yt-grid` container; the original renderers are hidden and the
+  "All / Related / For you" chip bar is hidden too.
+- The subscribe button collapses to just the notification bell once the
+  channel is subscribed (`handleSubscribe` in `content.js`).
+- The player is capped at 58% of the viewport height (content.css) so tall
+  uploads don't push the recommended-videos grid below the fold; the video
+  letterboxes inside the capped box.
+- If an in-page navigation stalls and the watch page renders only the
+  player + header (no panel ever built), the extension reloads the page
+  once per video after 7 seconds — a full load always renders correctly.
+
+The arrangement is re-applied on `yt-navigate-finish` events, on DOM mutations
+(debounced), and every 2 seconds as a safety net, so it survives in-page
+navigation to other videos.
+
+`content.css` handles the cosmetic bits: the two rounded sidebar panels, the
+scrollable comments area (header and add-a-comment box kept flat on the
+panel background), hiding the old metadata bar
+under the title, and the responsive thumbnail grid for recommended videos
+(`repeat(auto-fill, minmax(min(380px, 100%), 1fr))` — 4 columns at 1440p,
+3 on narrower laptops). Text colors are written out explicitly for light and
+dark YouTube (keyed off the `html[dark]` attribute) because YouTube no longer
+defines the `--yt-spec-*` custom properties the old rules referenced, which
+previously left titles black-on-black in dark mode.
+
+## Known limitations
+
+- YouTube changes its internal markup regularly. If the layout ever stops
+  working, the selectors in `content.js` (`#secondary`, `ytd-comments`,
+  `#description-inline-expander`, `ytd-watch-next-secondary-results-renderer`)
+  are the places to check first.
+- The sidebar keeps YouTube's default width (~400px).
+
+## Files
+
+| File            | Purpose                                    |
+| --------------- | ------------------------------------------ |
+| `manifest.json` | Extension manifest (Manifest V3)           |
+| `content.js`    | DOM rearrangement logic                    |
+| `content.css`   | Styling for the moved elements             |

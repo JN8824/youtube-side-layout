@@ -1,0 +1,385 @@
+/* YouTube Side Layout — styling for the rearranged watch page.
+ *
+ * Right sidebar: two stacked Shorts-style panels —
+ *   [ description panel ]
+ *   [ comments panel (scrollable) ]
+ * Left column: video, then a responsive thumbnail grid of
+ * recommended videos (titles underneath, YouTube keeps loading more).
+ */
+
+/* =====================================================================
+   Right sidebar — fixed-height, two stacked panels
+   ===================================================================== */
+
+#secondary[data-yt-side-layout] {
+  position: sticky;
+  top: 56px; /* below the YouTube header */
+  height: calc(100vh - 72px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding-right: 4px;
+}
+
+/* --- Description panel (top) ---------------------------------------- */
+/* The panel wrapper built by content.js is the card itself. */
+
+#yt-side-desc-panel {
+  /* flex-shrink 0: the panel must keep its height even when the comments
+     below are huge — otherwise it gets squeezed to a single line.
+     The panel itself doesn't scroll: title/channel/actions stay put and
+     only the description block at the bottom scrolls (see below). */
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.05);
+  box-sizing: border-box;
+  /* Moved elements (title, channel row) lose some of YouTube's colour
+     rules once they leave ytd-watch-metadata, and the old --yt-spec-*
+     variables are no longer defined on the page at all, so the panel
+     sets theme-aware text colours explicitly (see the dark override
+     below — YouTube signals dark mode with <html dark>). */
+  color: #0f0f0f;
+}
+
+html[dark] #yt-side-desc-panel {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f1f1f1;
+}
+
+/* Shorts-style panel: title first, then the description. YouTube's own
+   title styling is scoped under ytd-watch-metadata, so the moved h1
+   arrives uncoloured/undersized without these rules. */
+#yt-side-desc-panel h1 {
+  margin: 0 0 10px;
+  /* !important: YouTube's own title rules win over plain declarations
+     once the h1 leaves ytd-watch-metadata's styling scope.
+     px, not rem: YouTube sets the root font-size to 10px, so rem-based
+     sizes come out tiny. */
+  font-size: 28px !important;
+  font-weight: 700 !important;
+  line-height: 1.3;
+  color: inherit !important;
+  /* YouTube pins the title h1 to a single-line height (5.6rem = 56px at
+     its 10px root font-size) via .style-scope.ytd-watch-metadata rules
+     that still match after the move. Wrapped onto 2-3 lines at 28px the
+     text spilled out of that fixed box and overlapped the channel row,
+     so let the box grow with its text. */
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  /* YouTube also clamps the h1 to 2 lines (-webkit-box + line-clamp); with
+     the panel font size a 3rd line spilled onto the channel row. */
+  display: block !important;
+  -webkit-line-clamp: unset !important;
+}
+
+/* Channel row (name + subscriber count + subscribe button), then the
+   action row (like/share/...), sit between description and stats footer. */
+#yt-side-desc-panel #owner {
+  margin: 12px 0 4px;
+}
+
+#yt-side-desc-panel #actions {
+  margin: 4px 0 0;
+}
+
+/* Strip the description's own spacing inside the panel. */
+#yt-side-desc-panel > #description-inline-expander,
+#yt-side-desc-panel > ytd-text-inline-expander {
+  margin: 0;
+}
+
+/* The description is the LAST panel child, separated from the always-
+   visible title/channel/actions block by a rule, and scrolls inside its
+   own box once expanded. Collapsed it stays collapsed: the viewer presses
+   YouTube's "...more" to expand (no auto-expand by the extension). */
+#yt-side-desc-panel > #description-inline-expander,
+#yt-side-desc-panel > ytd-text-inline-expander {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(0, 0, 0, 0.15);
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+html[dark] #yt-side-desc-panel > #description-inline-expander,
+html[dark] #yt-side-desc-panel > ytd-text-inline-expander {
+  border-top-color: rgba(255, 255, 255, 0.15);
+}
+
+/* The views/date/hashtags bar moved in from under the title: restyle it
+   as a plain footer row inside the panel instead of its own grey bar. */
+#yt-side-desc-panel #metadata,
+#yt-side-desc-panel .yt-content-metadata-view-model,
+#yt-side-desc-panel #metadata-line {
+  margin: 10px 0 0;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+html[dark] #yt-side-desc-panel #metadata,
+html[dark] #yt-side-desc-panel .yt-content-metadata-view-model,
+html[dark] #yt-side-desc-panel #metadata-line {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* Current YouTube puts the views/date/hashtags line in a
+   ytd-watch-info-text; style it as the same plain footer row. */
+#yt-side-desc-panel ytd-watch-info-text {
+  display: block;
+  margin: 10px 0 0;
+  padding: 0;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.6);
+  white-space: normal;
+}
+
+html[dark] #yt-side-desc-panel ytd-watch-info-text {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* --- Comments panel (bottom, scrolls internally) --------------------- */
+
+#secondary[data-yt-side-layout] ytd-comments {
+  flex: 1 1 auto;
+  min-height: 0; /* allow flex shrink so overflow-y kicks in */
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 14px 12px;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.05);
+  box-sizing: border-box;
+}
+
+/* Dark-theme overrides (YouTube signals dark mode with <html dark>). */
+html[dark] #secondary[data-yt-side-layout] ytd-comments {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[dark] .yt-rec-title {
+  color: #f1f1f1;
+}
+
+/* The header and the add-a-comment box sit directly on the panel
+   background. A second translucent layer on top of the panel's own
+   background read as a light-grey box around them — keep everything
+   transparent so the panel looks like one surface. */
+#secondary[data-yt-side-layout] ytd-comments-header-renderer,
+#secondary[data-yt-side-layout] yt-comment-simplebox-renderer,
+#secondary[data-yt-side-layout] #simple-box {
+  background: transparent !important;
+  backdrop-filter: none;
+}
+
+#secondary[data-yt-side-layout] ytd-comments ytd-section-list-renderer #contents {
+  margin: 0;
+}
+
+/* =====================================================================
+   Hide the views / date / hashtags bar under the title
+   ===================================================================== */
+
+ytd-watch-metadata #metadata,
+ytd-watch-metadata .yt-content-metadata-view-model,
+ytd-watch-metadata #metadata-line {
+  display: none !important;
+}
+
+/* =====================================================================
+   Player height cap — keep the first recommended row above the fold
+   ===================================================================== */
+
+/* A tall player (4:3 uploads, very wide column) pushes the recommended
+   grid below the fold, so the first row only appears after scrolling.
+   Cap the player box so the first thumbnail row is visible straight
+   away; the video letterboxes inside the capped box. YouTube writes
+   inline pixel sizes on the player elements, so the caps need
+   !important. If a selector doesn't match the current YouTube markup
+   the rule is simply inert. */
+#movie_player,
+#player-container-outer,
+#player-container {
+  max-height: 58vh !important;
+}
+
+#movie_player .html5-video-container {
+  max-height: 58vh !important;
+}
+
+/* Video keeps its aspect inside the capped box (black bars instead of
+   a crop). */
+#movie_player video {
+  object-fit: contain !important;
+}
+
+/* =====================================================================
+   Related videos — responsive thumbnail grid in the left column
+   ===================================================================== */
+
+ytd-watch-next-secondary-results-renderer[data-yt-moved],
+#related[data-yt-moved] {
+  position: static;
+  max-height: none;
+  margin: 24px 0 16px;
+}
+
+/* The "All | From X | Related | For you" filter chips are removed from
+   the recommended-videos area. content.js knows the likely tags and also
+   flags whatever it finds by text, so the attribute rule is the catch-all. */
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-feed-filter-chip-bar-renderer,
+#related[data-yt-moved] ytd-feed-filter-chip-bar-renderer,
+[data-yt-hide-chips] {
+  display: none !important;
+}
+
+/* The grid itself: as many columns as fit the window width (~4 at 1440p).
+   content.js flags the items container with data-yt-grid no matter which
+   renderer shape YouTube is using, so a single generic rule is enough. */
+[data-yt-grid] {
+  display: grid;
+  /* 380px min => 4 columns across at 1440p, 3 on smaller laptops. */
+  grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
+  gap: 16px;
+  margin: 0;
+}
+
+/* Anything in the grid that isn't one of the built cards (the "loading
+   more…" spinner, shelf headers) spans the whole row. */
+[data-yt-grid] > :not([data-yt-card]):not([data-yt-card-source]) {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+
+/* The original renderer each card was built from: hidden. */
+[data-yt-card-source] {
+  display: none !important;
+}
+
+/* Built card: thumbnail on top, title underneath. */
+.yt-rec-card {
+  display: block;
+  min-width: 0;
+  /* The card is an <a>: thumbnail and title are both clickable. */
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.yt-rec-card ytd-thumbnail,
+.yt-rec-card yt-img-shadow,
+.yt-rec-card yt-content-image,
+.yt-rec-card yt-image-element {
+  display: block;
+  width: 100% !important;
+  float: none !important;
+}
+
+.yt-rec-card img {
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.yt-rec-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #0f0f0f;
+  text-decoration: none;
+  white-space: normal;
+}
+
+.yt-rec-title:hover {
+  color: #0f0f0f;
+}
+
+/* Subscribed state: hide the "Subscribed" button, keep the bell. */
+[data-yt-hide-subscribed-btn] {
+  display: none !important;
+}
+
+/* Each item: thumbnail on top, title underneath. YouTube has used both
+   the compact renderer and the newer "lockup" renderer for these items. */
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-lockup-video-renderer {
+  display: block;
+  margin: 0;
+  min-width: 0;
+}
+
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer #dismissible,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-lockup-video-renderer #dismissible {
+  display: block;
+}
+
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-thumbnail {
+  width: 100% !important;
+  float: none !important;
+}
+
+ytd-watch-next-secondary-results-renderer[data-yt-moved] yt-img-shadow,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-thumbnail img,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] img.yt-core-image {
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+/* Title under the thumbnail, clamped to two lines. */
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer h3,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer #video-title,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-lockup-metadata-renderer h3 {
+  margin: 8px 0 0 !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  line-height: 1.4 !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal !important;
+}
+
+/* Hide channel name, views and upload date — thumbnail + title only. */
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer ytd-channel-name,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer #channel-name,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer #channel-info,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer #metadata,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer #metadata-line,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer .yt-content-metadata-view-model,
+ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-lockup-metadata-renderer .yt-content-metadata-view-model {
+  display: none !important;
+}
+
+/* =====================================================================
+   Misc cleanups
+   ===================================================================== */
+
+/* The left column no longer needs the old bottom padding that used to
+   sit above the comments. */
+#primary ytd-watch-metadata {
+  margin-bottom: 0;
+}
+
+/* content.js hides the under-video wrapper once everything it held has
+   been moved into the panel; this stops it reserving a black gap
+   between the player and the recommended grid after a reload. */
+#primary-inner ytd-watch-metadata[data-yt-emptied] {
+  display: none !important;
+}

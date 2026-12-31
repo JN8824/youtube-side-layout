@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube Side Layout",
+  "version": "1.0.0",
+  "description": "Rearranges the YouTube watch page: comments on the right sidebar, description above the comments, recommended videos below the player.",
+
+  "content_scripts": [
+    {
+      "matches": ["*://www.youtube.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "youtube-side-layout@local.dev",
+      "strict_min_version": "115.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

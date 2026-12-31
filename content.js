@@ -1,0 +1,513 @@
+/* YouTube Side Layout
+ *
+ * Rearranges the watch page into a Shorts-style hybrid layout:
+ *
+ *   +----------------------------+  +---------------+
+ *   |                            |  | Description   |
+ *   |           Video            |  | panel: text + |
+ *   |                            |  | views/date/   |
+ *   +----------------------------+  | hashtags      |
+ *   | Watch next / Recommended   |  +---------------+
+ *   | (thumbnail grid, titles    |  | Comments      |
+ *   |  underneath, loads more    |  | (scrollable,  |
+ *   |  as you scroll)            |  |  own height)  |
+ *   +----------------------------+  +---------------+
+ *
+ * How it works:
+ *  1. Builds a Shorts-style description panel at the top of the right
+ *     sidebar: title, description, channel row (name + subs + subscribe
+ *     button), action row (like/share/...), and the views/date/hashtags
+ *     bar — all moved out from under the video, so the left column holds
+ *     only the player and the recommended-videos grid.
+ *  2. Moves the comments section into the right sidebar below it; the
+ *     sidebar has a fixed height, so the comments scroll on their own.
+ *  3. Moves the related / "up next" videos into the left column, under
+ *     the player, as a responsive thumbnail grid with titles underneath
+ *     (content.css), hides the "All / Related / For you" filter chips,
+ *     and keeps YouTube's own loader appending more videos as you scroll.
+ *
+ * YouTube is a single-page app that re-renders aggressively, so the
+ * arrangement is re-applied on navigation events, DOM changes, and on
+ * a light interval as a safety net. Stale copies left over from a
+ * previous video are cleaned out of the panel.
+ */
+(() => {
+  "use strict";
+
+  const SIDEBAR_FLAG = "data-yt-side-layout";
+  const MOVED_FLAG = "data-yt-moved";
+  const PANEL_ID = "yt-side-desc-panel";
+
+  const isWatchPage = () =>
+    location.pathname === "/watch" &&
+    new URLSearchParams(location.search).has("v");
+
+  const findDescription = () =>
+    document.querySelector("#description-inline-expander") ||
+    document.querySelector("ytd-watch-metadata #description") ||
+    document.querySelector("ytd-watch-metadata ytd-text-inline-expander");
+
+  // The video title, the channel row (name + subs + subscribe button) and
+  // the action row (like/share/...) all move into the description panel,
+  // Shorts-style, so nothing is left under the video but the player and
+  // the recommended-videos grid.
+  const findTitle = () =>
+    document.querySelector("ytd-watch-metadata h1") ||
+    document.querySelector(`#${PANEL_ID} h1`);
+  const findOwner = () =>
+    document.querySelector("ytd-watch-metadata #owner") ||
+    document.querySelector(`#${PANEL_ID} #owner`);
+  const findActions = () =>
+    document.querySelector("ytd-watch-metadata #actions") ||
+    document.querySelector(`#${PANEL_ID} #actions`);
+
+  // --- Recommended-videos cards ------------------------------------------
+  // YouTube has cycled through several item renderers over time and each
+  // new shape broke CSS-only restyling (items kept rendering as wide
+  // horizontal rows). So instead of guessing internals, build a simple
+  // card (thumbnail + title link) out of whatever is in the container,
+  // hide the original renderer, and let the grid CSS lay the cards out.
+  // The thumbnail NODE is cloned (visible inside the card), so YouTube's
+  // own lazy image loader keeps working on the clone.
+
+  const ITEM_LINK = 'a[href*="watch"]';
+  const ITEM_THUMB =
+    "img, yt-content-image, yt-img-shadow, ytd-thumbnail, yt-image-element";
+
+  // The element that directly holds the video items. Prefer an already
+  // flagged grid (stable across passes), then known ids. Otherwise find it
+  // structurally: the smallest ancestor of the first source link that also
+  // contains a second link. (Older YouTube wrapped items in custom
+  // elements so a tag-name climb worked; the current renderer family wraps
+  // them in plain <div>s, which broke that.)
+  function findGridContainer(related) {
+    const flagged = related.querySelector(
+      "[data-yt-grid]:not([data-yt-card-source])"
+    );
+    if (flagged) return flagged;
+    // Structural pick: the deepest element whose direct children are
+    // themselves item wrappers (each holding a watch link). That is the
+    // list level; shelves/wrappers above it also qualify but are shallower.
+    // (No #items/#contents shortcut: on the current YouTube that id sits
+    // on a wrapper whose direct children are shelves, so trusting it by
+    // id alone converts nothing.)
+    let best = null;
+    let bestDepth = -1;
+    const candidates = [related, ...related.querySelectorAll("div")];
+    for (const el of candidates) {
+      let itemKids = 0;
+      for (const c of el.children) if (c.querySelector(ITEM_LINK)) itemKids++;
+      if (itemKids < 2) continue;
+      let depth = 0;
+      for (let a = el; a && a !== related; a = a.parentElement) depth++;
+      if (depth > bestDepth) {
+        bestDepth = depth;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  // A direct child is a single video item when it carries a watch link and
+  // a thumbnail but is NOT a shelf/wrapper holding several of them:
+  // wrappers carry many thumbnails, single items carry one or two links.
+  // (Hiding a wrapper would blank the whole list, so this guard matters.)
+  function isVideoItem(child) {
+    if (
+      child.hasAttribute("data-yt-card") ||
+      child.hasAttribute("data-yt-card-source")
+    )
+      return false;
+    if (!child.querySelector(ITEM_LINK) || !child.querySelector(ITEM_THUMB))
+      return false;
+    // Single items carry one or two thumbs (thumbnail + avatar-ish art)
+    // and a couple of links; shelves and wrappers carry dozens.
+    if (child.querySelectorAll(ITEM_THUMB).length > 3) return false;
+    if (child.querySelectorAll(ITEM_LINK).length > 4) return false;
+    return true;
+  }
+
+  // Convert every un-carded item in `container` into a card. Returns how
+  // many were created this pass.
+  function cardPass(container) {
+    let made = 0;
+    for (const child of Array.from(container.children)) {
+      if (!isVideoItem(child)) continue;
+
+      const link = child.querySelector(ITEM_LINK);
+      const thumb = child.querySelector(ITEM_THUMB);
+      const titleText = (
+        (child.querySelector("#video-title, h3") || {}).textContent ||
+        link.getAttribute("aria-label") ||
+        link.textContent ||
+        ""
+      ).trim();
+
+      // The whole card is a link: clicking the thumbnail or the title
+      // both open the video.
+      const card = document.createElement("a");
+      card.className = "yt-rec-card";
+      card.href = link.getAttribute("href");
+      card.title = titleText;
+      card.setAttribute("data-yt-card", "");
+      // Move (not clone) the thumbnail node: YouTube's lazy image loader
+      // only fills nodes that are actually part of the layout — a clone
+      // kept an empty src forever and rendered as a black box. The
+      // original item is hidden either way.
+      card.appendChild(thumb);
+
+      const t = document.createElement("span");
+      t.className = "yt-rec-title";
+      t.textContent = titleText;
+      card.appendChild(t);
+
+      container.insertBefore(card, child);
+      child.setAttribute("data-yt-card-source", "");
+      made++;
+    }
+    if (made) container.setAttribute("data-yt-grid", "");
+    return made;
+  }
+
+  function buildCards(related) {
+    let container = findGridContainer(related);
+    if (!container) return;
+    // If the climb landed inside a single item (its thumb+title links sit
+    // side by side), walk up until a level is found that yields cards.
+    // cardPass only ever converts true items, so a wrong level is harmless.
+    let made = cardPass(container);
+    let hops = 0;
+    while (made === 0 && container !== related && hops < 6) {
+      container = container.parentElement;
+      made = cardPass(container);
+      hops++;
+    }
+  }
+
+  // The related-videos section. Known tags first; if YouTube has renamed
+  // them, fall back to the top-level block of #secondary that holds the
+  // video items. Also recognises a section we already moved ourselves.
+  function findRelated() {
+    const moved = document.querySelector("#primary > [" + MOVED_FLAG + "]");
+    if (moved) return moved;
+    let r =
+      document.querySelector("ytd-watch-next-secondary-results-renderer") ||
+      document.querySelector("#related");
+    if (r) return r;
+    const items = [...document.querySelectorAll(
+      "ytd-compact-video-renderer, ytd-lockup-video-renderer, " +
+        "ytd-video-renderer, yt-lockup-view-model"
+    )].filter((el) => !el.closest("#primary"));
+    if (items.length < 2) return null;
+    const secondary = document.querySelector("#secondary");
+    if (secondary) return topLevelContaining(secondary, items[0]);
+    const flexy = document.querySelector("ytd-watch-flexy");
+    return flexy ? topLevelContaining(flexy, items[0]) : null;
+  }
+
+  // When the channel is already subscribed, YouTube swaps the subscribe
+  // button for a "Subscribed" button plus a notification bell. The user
+  // wants only the bell: hide the subscribed-state button when a bell is
+  // actually present; otherwise leave the row untouched.
+  function handleSubscribe(owner) {
+    try {
+      const renderer = owner && owner.querySelector(
+        "ytd-subscribe-button-renderer, #subscribe-button, ytd-subscribe-button"
+      );
+      if (!renderer) return;
+      if (!/subscribed/i.test(renderer.textContent || "")) return;
+      const bell =
+        renderer.querySelector(
+          'yt-icon-button, [aria-label*="notification" i], [aria-label*="bell" i]'
+        ) ||
+        owner.querySelector('yt-icon-button[aria-label*="notification" i]');
+      const btn = renderer.querySelector(
+        "tp-yt-paper-button, #subscribe-button, button"
+      );
+      if (!bell || !btn || btn === bell) return;
+      btn.setAttribute("data-yt-hide-subscribed-btn", "");
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  // Hide the related-videos filter chips ("All | From X | Related | For
+  // you"). Prefer known tags; fall back to a text scan if YouTube renames
+  // them. Hidden elements get data-yt-hide-chips (see content.css).
+  function hideChipBar(related) {
+    const known = related.querySelectorAll(
+      "ytd-feed-filter-chip-bar-renderer, yt-chip-cloud-renderer, #chip-bar"
+    );
+    let found = known.length;
+    for (const el of known) el.setAttribute("data-yt-hide-chips", "");
+    if (found) return;
+    for (const el of related.querySelectorAll("div")) {
+      const t = (el.textContent || "").trim();
+      if (t.length > 120) continue;
+      if (!/For you/.test(t) && !(/All/.test(t) && /Related/.test(t))) continue;
+      if (
+        el.querySelector(
+          "ytd-compact-video-renderer, ytd-lockup-video-renderer, ytd-video-renderer"
+        )
+      )
+        continue;
+      el.setAttribute("data-yt-hide-chips", "");
+      found++;
+    }
+    return found;
+  }
+
+  // The "3.4K views • 3d ago • #hashtags" bar. Prefer the known selectors
+  // (under the video title, or already moved into the description panel by
+  // a previous run); fall back to a text scan so the bar is still found if
+  // YouTube renames its markup.
+  const findMetadataBar = () => {
+    const known =
+      // Current YouTube (2025+): the views/date/hashtags line is a
+      // ytd-watch-info-text inside #description-inner (animated rolling
+      // numbers for the views counter + a "17y ago" date). It lives next
+      // to the description expander, so moving only the expander left it
+      // behind inside the emptied (hidden) ytd-watch-metadata wrapper —
+      // the bar vanished from the page.
+      document.querySelector("ytd-watch-metadata ytd-watch-info-text") ||
+      document.querySelector(`#${PANEL_ID} ytd-watch-info-text`) ||
+      document.querySelector("ytd-watch-metadata #metadata") ||
+      document.querySelector("ytd-watch-metadata .yt-content-metadata-view-model") ||
+      document.querySelector(`#${PANEL_ID} #metadata`) ||
+      document.querySelector(`#${PANEL_ID} .yt-content-metadata-view-model`);
+    if (known) return known;
+
+    const root = document.querySelector("ytd-watch-metadata");
+    if (!root) return null;
+    const viewsRe = /[\d.,]+\s*[KMB]?\s+views/i;
+    let best = null;
+    let bestLen = 0;
+    for (const el of root.querySelectorAll("div, span")) {
+      const text = (el.textContent || "").trim();
+      if (!viewsRe.test(text)) continue;
+      if (text.length > 160 || text.length <= bestLen) continue;
+      // Skip wrappers that also hold the description or action buttons.
+      if (
+        el.querySelector(
+          "#description-inline-expander, ytd-text-inline-expander, button, " +
+            "ytd-toggle-button-renderer, #actions, #owner"
+        )
+      )
+        continue;
+      best = el;
+      bestLen = text.length;
+    }
+    return best;
+  };
+
+  // The direct child of `root` that contains `node` (YouTube sometimes
+  // nests sections inside wrappers). Used as a safe insertBefore reference.
+  function topLevelContaining(root, node) {
+    let el = node;
+    while (el && el.parentElement !== root) el = el.parentElement;
+    return el;
+  }
+
+  function applyLayout() {
+    if (!isWatchPage()) return;
+
+    // --- Recommended videos: left-column grid + chip bar, re-applied on
+    // every pass (even when the sidebar is already arranged) because
+    // YouTube re-renders this area independently of the sidebar.
+    const related = findRelated();
+    if (related) {
+      const leftColumn = document.querySelector("#primary");
+      if (leftColumn && !leftColumn.contains(related)) {
+        leftColumn.appendChild(related);
+        related.setAttribute(MOVED_FLAG, "");
+      }
+      // Flag + restyle whichever element holds the video items, no matter
+      // which renderer shape YouTube is using right now.
+      buildCards(related);
+      hideChipBar(related);
+    }
+
+    const comments =
+      document.querySelector("ytd-comments#comments") ||
+      document.querySelector("ytd-comments");
+
+    const secondary =
+      document.querySelector("#secondary") ||
+      document.querySelector("ytd-watch-next-secondary-results-renderer")
+        ?.parentElement;
+    if (!secondary) return;
+
+    const desc = findDescription();
+    const meta = findMetadataBar();
+    const title = findTitle();
+    const owner = findOwner();
+    const actions = findActions();
+
+    // Runs on every pass (also when the fast path below returns), so the
+    // subscribe button collapses to the bell as soon as the user subscribes.
+    handleSubscribe(owner);
+
+    let panel = document.getElementById(PANEL_ID);
+    if (!panel) {
+      panel = document.createElement("div");
+      panel.id = PANEL_ID;
+    }
+
+    const keep = [];
+    for (const el of [title, owner, actions, meta, desc]) {
+      if (el) keep.push(el);
+    }
+
+    const commentsInSidebar = secondary.contains(comments);
+    const commentsRef = comments ? topLevelContaining(secondary, comments) : null;
+    const panelInSidebar = secondary.contains(panel);
+
+    // Fully arranged (sidebar AND panel contents in order)? Nothing to do.
+    if (
+      secondary.hasAttribute(SIDEBAR_FLAG) &&
+      commentsInSidebar &&
+      panelInSidebar &&
+      panel.children.length === keep.length &&
+      keep.every((el, i) => panel.children[i] === el)
+    ) {
+      return;
+    }
+
+    secondary.setAttribute(SIDEBAR_FLAG, "");
+
+    // 1) Description panel -> top of the sidebar, above the comments.
+    if (!panelInSidebar) {
+      if (commentsRef) secondary.insertBefore(panel, commentsRef);
+      else secondary.prepend(panel);
+    } else if (
+      commentsRef &&
+      (commentsRef.compareDocumentPosition(panel) &
+        Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0
+    ) {
+      // The panel somehow ended up below the comments; put it back on top.
+      secondary.insertBefore(panel, commentsRef);
+    }
+
+    // 2) Panel contents: title first, then the channel row, action row and
+    //    views/date bar (the "always visible" video stuff), and the
+    //    description LAST, separated from it — so scrolling the description
+    //    never hides the subscribe/like controls. Drop stale copies left
+    //    over from a previous video.
+    for (const child of Array.from(panel.children)) {
+      if (!keep.includes(child)) child.remove();
+    }
+    if (keep.some((el, i) => panel.children[i] !== el)) {
+      for (const el of keep) panel.appendChild(el);
+    }
+    // The description stays collapsed until the viewer presses "...more"
+    // (YouTube's own expander) — no auto-expand here.
+
+    // 3) Comments -> sidebar, below the panel. The sidebar is a fixed
+    //    height (content.css), so the comments scroll on their own.
+    //    (Skipped until YouTube has rendered the comments section — the
+    //    panel above is built regardless, so the page still loads
+    //    properly when arriving from the main page.)
+    if (comments && !commentsInSidebar) {
+      secondary.appendChild(comments);
+      // Nudge YouTube's lazy loader so the comments actually fetch
+      // now that the section is visible on first paint.
+      try {
+        window.dispatchEvent(new Event("resize"));
+        window.scrollBy(0, 1);
+        window.scrollBy(0, -1);
+      } catch (_) {
+        /* older browsers: ignore */
+      }
+    }
+
+    // 4) Once every bit of YouTube's under-video block (title, description,
+    //    channel row, actions, stats) lives in the panel, hide the now-empty
+    //    ytd-watch-metadata wrapper. Left visible it can reserve a black
+    //    gap between the player and the grid after a reload.
+    const wm = document.querySelector("#primary-inner ytd-watch-metadata");
+    // The stats bar is optional here: some YouTube variants put it outside
+    // ytd-watch-metadata (findMetadataBar returns null) and requiring it
+    // left the emptied wrapper visible as a black band between player and
+    // grid. As soon as title/channel/actions/description all live in the
+    // panel, the wrapper holds nothing else worth keeping visible.
+    if (wm && [title, desc, owner, actions].every((el) => el && panel.contains(el))) {
+      wm.setAttribute("data-yt-emptied", "");
+    }
+  }
+
+  // --- keep the layout in sync ------------------------------------------
+
+  let scheduled = false;
+  function scheduleApply() {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      try {
+        applyLayout();
+      } catch (_) {
+        /* a partially-rendered page must never break later passes */
+      }
+    }, 250);
+  }
+
+  // YouTube fires this after every in-page navigation (e.g. clicking a
+  // video from the main page). The new page renders in stages, so apply
+  // the layout in a short burst instead of once — plus the debounced
+  // observer and the interval below catch anything that lands late.
+  window.addEventListener("yt-navigate-finish", () => {
+    scheduleApply();
+    for (const delay of [0, 250, 600, 1200, 2500, 4000, 6000, 9000]) {
+      setTimeout(() => {
+        try {
+          applyLayout();
+        } catch (_) {
+          /* ignore */
+        }
+      }, delay);
+    }
+    // Self-heal: occasionally the in-page navigation stalls and the watch
+    // page renders only the player + header (no title block, no sidebar,
+    // no related list — nothing to rearrange, and nothing appears). A full
+    // page load renders fine, so if nothing has rendered a few seconds
+    // after the navigation, reload once per video (sessionStorage guard
+    // prevents any reload loop).
+    setTimeout(() => {
+      try {
+        if (!isWatchPage()) return;
+        // On any healthy watch page the first applyLayout pass creates the
+        // panel within a few seconds. A watch page with a player but no
+        // panel after 7s is the stalled state (nothing ever rendered).
+        if (document.getElementById(PANEL_ID)) return;
+        if (
+          !document.querySelector("ytd-watch-metadata") &&
+          !document.querySelector("#movie_player") &&
+          !document.querySelector("#player")
+        )
+          return; // not really on a watch page yet; leave alone
+        const vid = new URLSearchParams(location.search).get("v");
+        const key = "yt-stall-reload-" + vid;
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+        location.reload();
+      } catch (_) {
+        /* private mode etc.: never break on this */
+      }
+    }, 7000);
+  });
+
+  // Re-apply whenever YouTube re-renders the page.
+  const observer = new MutationObserver(scheduleApply);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+
+  // Safety net: YouTube's own scripts occasionally re-insert nodes.
+  setInterval(() => {
+    if (isWatchPage()) applyLayout();
+  }, 2000);
+
+  applyLayout();
+})();
