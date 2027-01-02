@@ -136,7 +136,12 @@ watch page with just the player.
   is moved back into the sidebar.
 - Wide (maximised) windows: a draggable divider between the video column and
   the sidebar — a light-grey line with a small `<>` chevron grip — resizes
-  the two columns live (saved in localStorage, double-click resets).
+  the two columns (saved in localStorage, double-click resets). While
+  dragging, the page content turns into flat grey blocks that scale smoothly
+  (no text re-wrap / player re-fit per frame); the real UI and player resize
+  are restored on release.
+- Short/quarter windows letterbox the player to the viewport height instead
+  of YouTube's full-bleed height clamp cropping the video.
 
 `content.css` handles the cosmetic bits: the two rounded sidebar panels, the
 scrollable comments area (header and add-a-comment box kept flat on the

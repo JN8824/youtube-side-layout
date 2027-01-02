@@ -555,6 +555,7 @@
   const MIN_MAIN = 860; // keep enough room for the player + grid
   const RESIZER_W = 16;
   let sidePx = DEFAULT_SIDE;
+  let resizingNow = false;
   try {
     const saved = parseInt(localStorage.getItem(RESIZE_KEY) || "", 10);
     if (saved > 0) sidePx = saved;
@@ -632,11 +633,23 @@
           startW: sec.getBoundingClientRect().width,
           cols: rz.parentElement,
         };
+        // Freeze the recommendations grid column count for the duration of
+        // the drag so cards scale as blocks instead of re-wrapping mid-drag.
+        try {
+          const rootEl = rz.closest("ytd-watch-flexy") || document;
+          const grid = rootEl.querySelector("[data-yt-grid]");
+          const gcs = grid ? getComputedStyle(grid).gridTemplateColumns : "";
+          const n = gcs ? gcs.split(" ").filter((s) => s && s !== "none").length : 0;
+          if (grid && n > 0 && n < 12) grid.style.setProperty("--yt-drag-cols", String(n));
+        } catch (_) {
+          /* ignore */
+        }
         try {
           rz.setPointerCapture(e.pointerId);
         } catch (_) {
           /* ignore */
         }
+        resizingNow = true;
         document.documentElement.setAttribute("data-yt-resizing", "");
       });
       rz.addEventListener("pointermove", (e) => {
@@ -648,9 +661,8 @@
             raf = 0;
             if (!drag) return;
             drag.cols.style.setProperty("--yt-side-w", pendingW + "px");
-            // Let YouTube's player re-fit the video to the new column width
-            // while dragging (it reacts to window resize events).
-            window.dispatchEvent(new Event("resize"));
+            // Player/YouTube re-layout is deferred to drag end (skeleton mode
+            // shows grey blocks while dragging, so no per-frame reflow).
           });
         }
       });
@@ -662,9 +674,25 @@
           /* ignore */
         }
         sidePx = clampSideWidth(drag.cols, pendingW || drag.startW);
+        const colsEl = drag.cols;
         drag = null;
+        resizingNow = false;
         lastUpAt = Date.now();
         document.documentElement.removeAttribute("data-yt-resizing");
+        try {
+          const rootEl = rz.closest("ytd-watch-flexy") || document;
+          const grid = rootEl.querySelector("[data-yt-grid]");
+          if (grid) grid.style.removeProperty("--yt-drag-cols");
+        } catch (_) {
+          /* ignore */
+        }
+        // Restore real UI and let YouTube's player re-fit the video once.
+        try {
+          window.dispatchEvent(new Event("resize"));
+        } catch (_) {
+          /* ignore */
+        }
+        colsEl.style.setProperty("--yt-side-w", sidePx + "px");
         try {
           localStorage.setItem(RESIZE_KEY, String(sidePx));
         } catch (_) {
@@ -688,10 +716,12 @@
     if (rz.previousElementSibling !== primary || rz.nextElementSibling !== secondary) {
       primary.after(rz);
     }
-    const w = clampSideWidth(cols, sidePx);
-    const want = w + "px";
-    if (cols.style.getPropertyValue("--yt-side-w") !== want) {
-      cols.style.setProperty("--yt-side-w", want);
+    if (!resizingNow) {
+      const w = clampSideWidth(cols, sidePx);
+      const want = w + "px";
+      if (cols.style.getPropertyValue("--yt-side-w") !== want) {
+        cols.style.setProperty("--yt-side-w", want);
+      }
     }
   }
 

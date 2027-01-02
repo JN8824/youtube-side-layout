@@ -104,6 +104,12 @@ ytd-watch-flexy #columns > #secondary[data-yt-side-layout] {
   width: var(--yt-side-w, 700px) !important;
   flex: 0 0 var(--yt-side-w, 700px) !important;
 }
+/* Remove YouTube's 16px right padding on the main column so the video/edges
+   sit symmetrically around the divider (was 24px left of the line vs 8px
+   right of it). */
+ytd-watch-flexy #columns > #primary {
+  padding-right: 0 !important;
+}
 
 /* --- Resizable divider (wide layout only) ---------------------------- */
 /* Sits between #primary and #secondary. Light-grey vertical line with a
@@ -189,6 +195,57 @@ html[data-yt-resizing],
 html[data-yt-resizing] * {
   cursor: col-resize !important;
   user-select: none !important;
+}
+
+/* --- Skeleton mode while dragging the divider ------------------------- */
+/* While dragging, replace the UI's content with flat grey blocks that
+   scale smoothly with the columns (no text re-wrap, no video re-fit per
+   frame). The real content returns on pointer-up. */
+html[data-yt-resizing] #yt-side-desc-panel,
+html[data-yt-resizing] #secondary[data-yt-side-layout] > ytd-comments,
+html[data-yt-resizing] #secondary[data-yt-side-layout] > #secondary-inner,
+html[data-yt-resizing] #movie_player,
+html[data-yt-resizing] [data-yt-grid] > * {
+  background: rgba(255, 255, 255, 0.11) !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+}
+html[data-yt-resizing]:not([dark]) #yt-side-desc-panel,
+html[data-yt-resizing]:not([dark]) #secondary[data-yt-side-layout] > ytd-comments,
+html[data-yt-resizing]:not([dark]) #secondary[data-yt-side-layout] > #secondary-inner,
+html[data-yt-resizing]:not([dark]) #movie_player,
+html[data-yt-resizing]:not([dark]) [data-yt-grid] > * {
+  background: rgba(0, 0, 0, 0.08) !important;
+}
+html[data-yt-resizing] #yt-side-desc-panel *,
+html[data-yt-resizing] #secondary[data-yt-side-layout] > ytd-comments *,
+html[data-yt-resizing] #secondary[data-yt-side-layout] > #secondary-inner *,
+html[data-yt-resizing] #movie_player > *,
+html[data-yt-resizing] [data-yt-grid] > * *,
+html[data-yt-resizing] #primary-inner #below > * * {
+  visibility: hidden !important;
+}
+html[data-yt-resizing] #primary-inner #below > * {
+  background: rgba(255, 255, 255, 0.11) !important;
+  border-radius: 14px !important;
+  overflow: hidden !important;
+}
+html[data-yt-resizing]:not([dark]) #primary-inner #below > * {
+  background: rgba(0, 0, 0, 0.08) !important;
+}
+/* Player box keeps 16:9 while the column width changes during the drag. */
+html[data-yt-resizing] ytd-player,
+html[data-yt-resizing] #player,
+html[data-yt-resizing] #player-container,
+html[data-yt-resizing] #movie_player {
+  width: 100% !important;
+  max-width: 100% !important;
+  aspect-ratio: 16 / 9 !important;
+  height: auto !important;
+}
+/* Grid keeps its column count during the drag (set by content.js). */
+html[data-yt-resizing] [data-yt-grid] {
+  grid-template-columns: repeat(var(--yt-drag-cols, 4), minmax(0, 1fr)) !important;
 }
 
 /* --- Description panel (top) ---------------------------------------- */
@@ -719,6 +776,23 @@ ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-lockup-metadata-ren
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
+  }
+
+  /* Quarter-window / short viewport: YouTube clamps the full-bleed player
+     height (max-height ~270px) while keeping the width full, so the 16:9
+     video gets cropped vertically (object-fit: cover). Let the player keep
+     its natural 16:9 height and letterbox the video instead of cropping. */
+  ytd-watch-flexy[is-single-column] #full-bleed-container {
+    max-height: none !important;
+    /* Natural 16:9 height, but never taller than the viewport below the
+       header — short/quarter windows letterbox instead of cropping. */
+    height: min(calc(100vw * 9 / 16), calc(100vh - 56px)) !important;
+  }
+  ytd-watch-flexy[is-single-column] #full-bleed-container #player-full-bleed-container {
+    height: 100% !important;
+  }
+  ytd-watch-flexy #movie_player video.video-stream {
+    object-fit: contain !important;
   }
 
   ytd-watch-flexy #columns > #secondary[data-yt-side-layout] {
