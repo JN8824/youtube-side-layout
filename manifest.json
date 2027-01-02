@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube Side Layout",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Rearranges the YouTube watch page: comments on the right sidebar, description above the comments, recommended videos below the player.",
 
   "content_scripts": [

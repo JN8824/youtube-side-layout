@@ -98,6 +98,99 @@ ytd-watch-flexy[data-yt-loading] #primary > [data-yt-moved] {
   padding-right: 4px;
 }
 
+/* Wide layout: the sidebar width follows --yt-side-w (set by content.js on
+   #columns, drag-adjustable via the divider below). */
+ytd-watch-flexy #columns > #secondary[data-yt-side-layout] {
+  width: var(--yt-side-w, 700px) !important;
+  flex: 0 0 var(--yt-side-w, 700px) !important;
+}
+
+/* --- Resizable divider (wide layout only) ---------------------------- */
+/* Sits between #primary and #secondary. Light-grey vertical line with a
+   gap around a grip carrying two small chevrons (left/right) — an SVG
+   icon, not text characters. Drag to resize, double-click to reset. */
+#yt-side-resizer {
+  flex: 0 0 16px;
+  width: 16px;
+  position: relative;
+  align-self: stretch;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  z-index: 3;
+}
+#yt-side-resizer .yt-resizer-track {
+  position: sticky;
+  top: 56px;
+  height: calc(100vh - 72px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+#yt-side-resizer .yt-resizer-track::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+  background: rgba(0, 0, 0, 0.14);
+}
+html[dark] #yt-side-resizer .yt-resizer-track::before {
+  background: rgba(255, 255, 255, 0.18);
+}
+#yt-side-resizer:hover .yt-resizer-track::before {
+  background: rgba(0, 0, 0, 0.4);
+}
+html[dark] #yt-side-resizer:hover .yt-resizer-track::before,
+html[dark][data-yt-resizing] #yt-side-resizer .yt-resizer-track::before {
+  background: rgba(255, 255, 255, 0.45);
+}
+html[data-yt-resizing] #yt-side-resizer .yt-resizer-track::before {
+  background: rgba(0, 0, 0, 0.4);
+}
+#yt-side-resizer .yt-resizer-grip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 16px;
+  height: 38px;
+  border-radius: 8px;
+  /* matches the page background -> breaks the line where the grip sits */
+  background: #0f0f0f;
+  color: #909090;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+html:not([dark]) #yt-side-resizer .yt-resizer-grip {
+  background: #ffffff;
+  color: #606060;
+}
+#yt-side-resizer .yt-resizer-grip svg {
+  width: 7px;
+  height: 11px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#yt-side-resizer:hover .yt-resizer-grip {
+  color: #f1f1f1;
+}
+html:not([dark]) #yt-side-resizer:hover .yt-resizer-grip {
+  color: #0f0f0f;
+}
+html[data-yt-resizing],
+html[data-yt-resizing] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 /* --- Description panel (top) ---------------------------------------- */
 /* The panel wrapper built by content.js is the card itself. */
 
@@ -159,7 +252,7 @@ html[dark] #yt-side-desc-panel {
 }
 
 #yt-side-desc-panel #actions {
-  margin: 4px 0 0;
+  margin: 12px 0 0;
 }
 
 /* Strip the description's own spacing inside the panel. */
@@ -236,6 +329,42 @@ html[dark] #yt-side-desc-panel ytd-watch-info-text {
 /* Dark-theme overrides (YouTube signals dark mode with <html dark>). */
 html[dark] #secondary[data-yt-side-layout] ytd-comments {
   background: rgba(255, 255, 255, 0.07);
+}
+
+/* --- Live chat (live streams) ---------------------------------------- */
+/* On live streams the comments node is an empty shell and the real content
+   is a chat iframe inside #secondary-inner. Let the chat frame fill the
+   remaining sidebar height instead of keeping its own fixed height (which
+   overflowed the sidebar and cut off the chat input at the bottom). */
+#secondary[data-yt-side-layout][data-yt-live-chat] > ytd-comments {
+  display: none !important;
+}
+#secondary[data-yt-side-layout][data-yt-live-chat] > #secondary-inner {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#secondary[data-yt-side-layout][data-yt-live-chat] #secondary-inner #chat-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+#secondary[data-yt-side-layout][data-yt-live-chat] #secondary-inner ytd-live-chat-frame {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+}
+#secondary[data-yt-side-layout][data-yt-live-chat] #secondary-inner ytd-live-chat-frame iframe#chatframe {
+  width: 100% !important;
+  height: 100% !important;
 }
 
 /* Up-next / playlist leftovers. On playlist and Mix watch pages YouTube
@@ -551,6 +680,150 @@ ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-rende
 ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-compact-video-renderer .yt-content-metadata-view-model,
 ytd-watch-next-secondary-results-renderer[data-yt-moved] ytd-lockup-metadata-renderer .yt-content-metadata-view-model {
   display: none !important;
+}
+
+/* =====================================================================
+   Narrow / split-window layout (<= 1500px)
+   Video full width on top, description panel + comments/live chat side by
+   side underneath. The resize divider only exists in the wide layout.
+   ===================================================================== */
+@media (max-width: 1500px) {
+  #yt-side-resizer {
+    display: none !important;
+  }
+
+  ytd-watch-flexy #columns {
+    flex-direction: column !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box;
+  }
+  ytd-watch-flexy #primary {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box;
+  }
+  ytd-watch-flexy #primary #player,
+  ytd-watch-flexy #primary ytd-player,
+  ytd-watch-flexy #primary #player-container,
+  ytd-watch-flexy #primary #player-container-outer,
+  ytd-watch-flexy #primary #player-container-innertube,
+  ytd-watch-flexy #primary #movie_player {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  ytd-watch-flexy #columns > #secondary[data-yt-side-layout] {
+    position: static !important;
+    top: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    flex: 0 0 auto !important;
+    flex-direction: row !important;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 12px 0 0 !important;
+    box-sizing: border-box;
+  }
+  /* YouTube's own single-column mode (<= ~1000px, incl. half-screen split
+     on 1920 displays) moves the player to #full-bleed-container and hides
+     #secondary entirely. Show our sidebar under the video (order -1 puts
+     it before the related grid) as the same two-column row. */
+  ytd-watch-flexy[is-single-column] #columns > #secondary[data-yt-side-layout] {
+    display: flex !important;
+    order: -1;
+  }
+
+  #secondary[data-yt-side-layout] > #secondary-split-scroll-spacer {
+    display: none !important;
+  }
+  #secondary[data-yt-side-layout] > #yt-side-desc-panel {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 0;
+    width: auto;
+    max-height: 75vh;
+    overflow-y: auto;
+  }
+  #secondary[data-yt-side-layout] > ytd-comments {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 0;
+    width: auto;
+    height: auto;
+    max-height: 75vh;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  #secondary[data-yt-side-layout] > #secondary-inner {
+    flex: 1 1 calc(50% - 8px);
+    min-width: 0;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Live chat (has its own higher-specificity block above): keep the chat
+     column half width, beside the description panel. */
+  #secondary[data-yt-side-layout][data-yt-live-chat] > #secondary-inner {
+    flex: 1 1 calc(50% - 8px) !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0;
+    overflow: visible;
+  }
+  /* Two-column YouTube layout that's still above its single-column
+     breakpoint (e.g. ~1264px half-screen split): the player lives inside
+     #primary together with the moved recommendations, so #secondary would
+     land below the whole grid. Dissolve #primary (display: contents) so its
+     blocks become direct flex items of #columns: player block first, then
+     the description/chat row, then the recommendations (order 3). */
+  ytd-watch-flexy:not([is-single-column]) #columns > #primary {
+    display: contents;
+  }
+  ytd-watch-flexy:not([is-single-column]) #columns > #primary > [data-yt-moved] {
+    order: 3;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  ytd-watch-flexy:not([is-single-column]) #columns > #secondary[data-yt-side-layout] {
+    order: 2;
+  }
+  #secondary[data-yt-side-layout]:not([data-yt-has-inner]) > #secondary-inner {
+    display: none !important;
+  }
+  #secondary[data-yt-side-layout][data-yt-live-chat] > ytd-comments {
+    display: none !important;
+  }
+  #secondary[data-yt-side-layout][data-yt-live-chat] #secondary-inner #chat-container {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  #secondary[data-yt-side-layout][data-yt-live-chat] #secondary-inner ytd-live-chat-frame {
+    flex: 1 1 auto;
+    width: 100% !important;
+    height: 70vh !important;
+    max-height: 75vh !important;
+    min-height: 0;
+  }
+  #secondary[data-yt-side-layout] #secondary-inner ytd-playlist-panel-renderer {
+    max-height: 75vh !important;
+    flex: 1 1 auto;
+  }
 }
 
 /* =====================================================================

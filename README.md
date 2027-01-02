@@ -127,6 +127,16 @@ watch page with just the player.
   preview asset for Shorts, so the extension fetches the Short's storyboard
   spec (cached per id) and animates its sprite frames over the thumbnail
   while hovered.
+- Live streams: live chat replaces the comments panel and is sized with flex
+  so the chat frame (including the input bar) fits the sidebar height; the
+  layout also applies on `/@Channel/live` URLs.
+- Split / narrow windows (<= 1500px wide): the video runs full width and the
+  description panel sits beside the comments (or live chat) underneath it,
+  with recommendations below. On YouTube's own single-column mode the chat
+  is moved back into the sidebar.
+- Wide (maximised) windows: a draggable divider between the video column and
+  the sidebar — a light-grey line with a small `<>` chevron grip — resizes
+  the two columns live (saved in localStorage, double-click resets).
 
 `content.css` handles the cosmetic bits: the two rounded sidebar panels, the
 scrollable comments area (header and add-a-comment box kept flat on the

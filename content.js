@@ -38,9 +38,12 @@
   const MOVED_FLAG = "data-yt-moved";
   const PANEL_ID = "yt-side-desc-panel";
 
+  // Watch pages live at /watch?v=...; live streams also render the same
+  // watch page at /@Channel/live, so treat trailing /live as a watch page.
   const isWatchPage = () =>
-    location.pathname === "/watch" &&
-    new URLSearchParams(location.search).has("v");
+    (location.pathname === "/watch" &&
+      new URLSearchParams(location.search).has("v")) ||
+    /\/live\/?$/.test(location.pathname);
 
   // The ACTIVE watch page. YouTube's SPA keeps the previous page (home /
   // search = ytd-browse) in the DOM, hidden — and the home grid ALSO has
@@ -469,26 +472,226 @@
   // When the channel is already subscribed, YouTube swaps the subscribe
   // button for a "Subscribed" button plus a notification bell. The user
   // wants only the bell: hide the subscribed-state button when a bell is
-  // actually present; otherwise leave the row untouched.
+  // actually present. Decide per BUTTON: the renderer's textContent includes
+  // BOTH state labels, so testing the renderer's text as a whole hid the
+  // plain "Subscribe" button on channels the user is NOT subscribed to.
+  const HIDE_SUB_ATTR = "data-yt-hide-subscribed-btn";
   function handleSubscribe(owner) {
     try {
-      const renderer = owner && owner.querySelector(
-        "ytd-subscribe-button-renderer, #subscribe-button, ytd-subscribe-button"
-      );
+      const renderer =
+        owner &&
+        owner.querySelector(
+          "ytd-subscribe-button-renderer, #subscribe-button, ytd-subscribe-button"
+        );
       if (!renderer) return;
-      if (!/subscribed/i.test(renderer.textContent || "")) return;
       const bell =
         renderer.querySelector(
-          'yt-icon-button, [aria-label*="notification" i], [aria-label*="bell" i]'
+          'yt-icon-button[aria-label*="notification" i], [aria-label*="bell" i], #notification-preference-toggle-button, #notification-preference-button'
         ) ||
-        owner.querySelector('yt-icon-button[aria-label*="notification" i]');
-      const btn = renderer.querySelector(
-        "tp-yt-paper-button, #subscribe-button, button"
-      );
-      if (!bell || !btn || btn === bell) return;
-      btn.setAttribute("data-yt-hide-subscribed-btn", "");
+        owner.querySelector(
+          'yt-icon-button[aria-label*="notification" i], [aria-label*="bell" i]'
+        );
+      for (const b of renderer.querySelectorAll("button, tp-yt-paper-button")) {
+        const text = (b.textContent || "").trim();
+        if (/^Subscribe\b/i.test(text)) {
+          // Plain subscribe state: always visible.
+          b.removeAttribute(HIDE_SUB_ATTR);
+        } else if (/^Subscribed\b/i.test(text)) {
+          // Subscribed state: keep only the bell when one is rendered.
+          if (bell) b.setAttribute(HIDE_SUB_ATTR, "");
+          else b.removeAttribute(HIDE_SUB_ATTR);
+        }
+      }
     } catch (_) {
       /* ignore */
+    }
+  }
+
+  // --- Live chat in single-column mode ----------------------------------
+  // In its two-column layout YouTube renders the chat inside the sidebar's
+  // #secondary-inner. In single-column mode (<= ~1000px, YouTube's own
+  // responsive layout) it parks the chat in #primary-inner #below instead
+  // and leaves #secondary-inner empty, so our sidebar had no chat. Move the
+  // chat container into the sidebar so it behaves like the wide layout.
+  function ensureLiveChat(root, secondary) {
+    const chat = root.querySelector("ytd-live-chat-frame#chat, ytd-live-chat-frame");
+    if (!chat) return;
+    const inner = secondary.querySelector(":scope > #secondary-inner");
+    if (!inner || inner.contains(chat)) return;
+    const holder = chat.closest("#chat-container") || chat;
+    if (holder.closest("#below") || holder.parentElement !== inner) {
+      inner.appendChild(holder);
+    }
+  }
+
+  // --- Sidebar modes (live chat) + resizable divider ----------------------
+  // Sets flags used by content.css:
+  //  - data-yt-live-chat: a live chat frame exists (fills the sidebar below
+  //    the description panel, and replaces the comments node)
+  //  - data-yt-has-inner: #secondary-inner holds real content (chat or a
+  //    playlist panel); otherwise it's hidden in the narrow layout.
+  function updateSecondaryFlags(root, secondary) {
+    const chat = root.querySelector("ytd-live-chat-frame#chat, ytd-live-chat-frame");
+    if (chat) secondary.setAttribute("data-yt-live-chat", "");
+    else secondary.removeAttribute("data-yt-live-chat");
+    const inner = secondary.querySelector(":scope > #secondary-inner");
+    const hasInner = !!(
+      inner &&
+      (chat ||
+        (inner.querySelector("ytd-playlist-panel-renderer") &&
+          inner.getBoundingClientRect().height > 20))
+    );
+    if (hasInner) secondary.setAttribute("data-yt-has-inner", "");
+    else secondary.removeAttribute("data-yt-has-inner");
+  }
+
+  // Draggable divider between the left column (video + recs) and the right
+  // sidebar (description + comments/chat), used in the wide (maximised)
+  // layout only. The width is kept in a CSS variable on #columns and saved
+  // to localStorage so it survives reloads / navigation.
+  const RESIZE_KEY = "ytSideWidthPx";
+  const DEFAULT_SIDE = 700;
+  const MIN_SIDE = 320;
+  const MIN_MAIN = 860; // keep enough room for the player + grid
+  const RESIZER_W = 16;
+  let sidePx = DEFAULT_SIDE;
+  try {
+    const saved = parseInt(localStorage.getItem(RESIZE_KEY) || "", 10);
+    if (saved > 0) sidePx = saved;
+  } catch (_) {
+    /* localStorage unavailable */
+  }
+
+  function makeChevron(left) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 8 12");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", left ? "M6.5 1 1.5 6l5 5" : "M1.5 1l5 5-5 5");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function clampSideWidth(cols, w) {
+    const colsW = cols.clientWidth || window.innerWidth;
+    // Narrow (split-window) layout: the sidebar is full width underneath the
+    // video and CSS ignores --yt-side-w, so don't clamp to the wide minimum.
+    if (window.innerWidth <= 1500) return Math.round(w);
+    const max = Math.max(MIN_SIDE, colsW - MIN_MAIN - RESIZER_W);
+    return Math.round(Math.min(Math.max(w, MIN_SIDE), max));
+  }
+
+  function ensureResizer(root) {
+    const cols = root.querySelector("#columns");
+    const primary = root.querySelector("#primary");
+    const secondary = root.querySelector("#secondary");
+    if (!cols || !primary || !secondary) return;
+
+    let rz = cols.querySelector(":scope > #yt-side-resizer");
+    if (!rz) {
+      rz = document.createElement("div");
+      rz.id = "yt-side-resizer";
+      rz.setAttribute("data-yt-resizer", "");
+      rz.title = "Drag to resize \u00b7 double-click to reset";
+      const track = document.createElement("div");
+      track.className = "yt-resizer-track";
+      const grip = document.createElement("div");
+      grip.className = "yt-resizer-grip";
+      grip.appendChild(makeChevron(true));
+      grip.appendChild(makeChevron(false));
+      track.appendChild(grip);
+      rz.appendChild(track);
+
+      let drag = null;
+      let raf = 0;
+      let pendingW = 0;
+      let lastUpAt = 0;
+
+      rz.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        // Double-click (two quick clicks on the divider) resets the width.
+        if (Date.now() - lastUpAt < 400) {
+          lastUpAt = 0;
+          sidePx = DEFAULT_SIDE;
+          try {
+            localStorage.removeItem(RESIZE_KEY);
+          } catch (_) {
+            /* ignore */
+          }
+          const colsEl = rz.parentElement;
+          if (colsEl) colsEl.style.removeProperty("--yt-side-w");
+          ensureResizer(root);
+          return;
+        }
+        e.preventDefault();
+        const sec = rz.parentElement && rz.parentElement.querySelector("#secondary");
+        if (!sec) return;
+        drag = {
+          startX: e.clientX,
+          startW: sec.getBoundingClientRect().width,
+          cols: rz.parentElement,
+        };
+        try {
+          rz.setPointerCapture(e.pointerId);
+        } catch (_) {
+          /* ignore */
+        }
+        document.documentElement.setAttribute("data-yt-resizing", "");
+      });
+      rz.addEventListener("pointermove", (e) => {
+        if (!drag) return;
+        // Drag right -> divider moves right -> video grows, sidebar shrinks.
+        pendingW = clampSideWidth(drag.cols, drag.startW - (e.clientX - drag.startX));
+        if (!raf) {
+          raf = requestAnimationFrame(() => {
+            raf = 0;
+            if (!drag) return;
+            drag.cols.style.setProperty("--yt-side-w", pendingW + "px");
+            // Let YouTube's player re-fit the video to the new column width
+            // while dragging (it reacts to window resize events).
+            window.dispatchEvent(new Event("resize"));
+          });
+        }
+      });
+      const endDrag = (e) => {
+        if (!drag) return;
+        try {
+          rz.releasePointerCapture(e.pointerId);
+        } catch (_) {
+          /* ignore */
+        }
+        sidePx = clampSideWidth(drag.cols, pendingW || drag.startW);
+        drag = null;
+        lastUpAt = Date.now();
+        document.documentElement.removeAttribute("data-yt-resizing");
+        try {
+          localStorage.setItem(RESIZE_KEY, String(sidePx));
+        } catch (_) {
+          /* ignore */
+        }
+      };
+      rz.addEventListener("pointerup", endDrag);
+      rz.addEventListener("pointercancel", endDrag);
+      rz.addEventListener("dblclick", () => {
+        sidePx = DEFAULT_SIDE;
+        try {
+          localStorage.removeItem(RESIZE_KEY);
+        } catch (_) {
+          /* ignore */
+        }
+        ensureResizer(root);
+      });
+    }
+    // Always sits between #primary and #secondary (YouTube re-renders the
+    // columns wrapper on navigation).
+    if (rz.previousElementSibling !== primary || rz.nextElementSibling !== secondary) {
+      primary.after(rz);
+    }
+    const w = clampSideWidth(cols, sidePx);
+    const want = w + "px";
+    if (cols.style.getPropertyValue("--yt-side-w") !== want) {
+      cols.style.setProperty("--yt-side-w", want);
     }
   }
 
@@ -600,8 +803,13 @@
   // video-id and show a loading animation until the DOM matches the URL.
   let currentVideoId = null;
 
-  const getUrlVideoId = () =>
-    new URLSearchParams(location.search).get("v") || "";
+  const getUrlVideoId = () => {
+    const v = new URLSearchParams(location.search).get("v");
+    if (v) return v;
+    // Channel /live URLs carry no ?v=; the watch DOM still has a video-id.
+    if (/\/live\/?$/.test(location.pathname)) return "__live__";
+    return "";
+  };
 
   function clearPanel(panel) {
     for (const ch of [...panel.children]) ch.remove();
@@ -675,6 +883,9 @@
     }
     if (!secondary.contains(panel)) secondary.prepend(panel);
     secondary.setAttribute(SIDEBAR_FLAG, "");
+    ensureLiveChat(root, secondary);
+    updateSecondaryFlags(root, secondary);
+    ensureResizer(root);
 
     // Staleness gate: URL video id vs the id in the rendered DOM.
     const urlVid = getUrlVideoId();
@@ -683,7 +894,7 @@
       currentVideoId = urlVid;
       setPanelLoading(panel);
     }
-    const domReady = !domVid || domVid === urlVid;
+    const domReady = !domVid || domVid === urlVid || urlVid === "__live__";
 
     const desc = findDescription(root);
     const meta = findMetadataBar(root);
